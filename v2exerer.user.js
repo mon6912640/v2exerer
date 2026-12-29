@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.3.1
+// @version      0.4.3
 // @description  V2EX 跟帖阅读增强：紧凑排版、折叠与筛选、引用预览、新回复位置、按需加载全部回复
 // @author       local
 // @license      MIT
@@ -30,7 +30,7 @@
     hoverPreview: true,
     savePosition: true,
     inlineContext: true,
-    viewMode: 'conversation',
+    viewMode: 'flat',
   };
   let settings = { ...defaults };
   let replyBox = null;
@@ -47,6 +47,13 @@
   let conversationMode = false;
   let conversationTree = null;
   let renderingTree = false;
+  let relatedGroups = [];
+  let relatedGroupByReply = new WeakMap();
+  let relatedPanel = null;
+  let relatedPanelBody = null;
+  let relatedPanelTitle = null;
+  let relatedPanelPairSelect = null;
+  let relatedPanelState = null;
   let loadingAll = false;
   let loadAbort = null;
   let themeRefreshTimer = null;
@@ -335,6 +342,77 @@
     .v2x-thread-children { margin-top: 3px; }
     .v2x-thread-children.v2x-collapsed { display: none; }
     .v2x-replybox-hidden { display: none !important; }
+    .v2x-context { margin: 4px 0 6px; padding: 4px 8px 4px 9px; }
+    .v2x-context-excerpt { margin-top: 1px; -webkit-line-clamp: 1; }
+    .v2x-related-btn {
+      appearance: none;
+      float: right;
+      margin: 0 6px 2px 2px;
+      padding: 2px 7px;
+      border: 1px solid rgba(107, 164, 217, .38);
+      border-radius: 4px;
+      background: rgba(107, 164, 217, .10);
+      color: var(--v2x-fg) !important;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.35;
+      white-space: nowrap;
+    }
+    .v2x-related-btn:hover { background: rgba(107, 164, 217, .24); }
+    .v2x-group-highlight { box-shadow: inset 3px 0 0 #79b9ee !important; }
+    #v2exerer-related-panel {
+      position: fixed;
+      top: 0; right: 0; bottom: 0;
+      z-index: 2147482000;
+      box-sizing: border-box;
+      width: min(480px, 94vw);
+      display: flex;
+      flex-direction: column;
+      border-left: 1px solid rgba(128, 150, 175, .35);
+      background: var(--v2x-bg);
+      color: var(--v2x-fg) !important;
+      box-shadow: -8px 0 32px rgba(0, 0, 0, .30);
+      font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+    }
+    .v2x-rp-head { flex: 0 0 auto; padding: 12px 14px 10px; border-bottom: 1px solid var(--v2x-border); background: var(--v2x-bg); }
+    .v2x-rp-title-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .v2x-rp-title { font-size: 16px; font-weight: 700; color: var(--v2x-fg); }
+    .v2x-rp-close { font-size: 19px; line-height: 1; padding: 4px 8px; }
+    .v2x-rp-subtitle { margin-top: 4px; font-size: 12px; color: var(--v2x-fg); opacity: .72; }
+    .v2x-rp-controls { display: flex; align-items: center; gap: 7px; margin-top: 10px; flex-wrap: wrap; }
+    .v2x-rp-label { font-size: 12px; color: var(--v2x-fg); opacity: .85; }
+    .v2x-rp-select {
+      max-width: 100%;
+      padding: 4px 7px;
+      border: 1px solid var(--v2x-border);
+      border-radius: 4px;
+      background: var(--v2x-bg);
+      color: var(--v2x-fg) !important;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .v2x-rp-body { position: relative; flex: 1 1 auto; overflow-y: auto; padding: 10px 10px 22px; background: var(--v2x-bg); }
+    .v2x-rp-info { margin: 0 3px 9px; font-size: 12px; color: var(--v2x-fg); opacity: .78; }
+    .v2x-panel-item { margin: 0 0 9px !important; }
+    .v2x-panel-card { box-sizing: border-box; width: 100%; padding: 10px 12px 8px; border: 1px solid var(--v2x-border); border-radius: 6px; background: var(--v2x-bg); color: var(--v2x-fg) !important; }
+    .v2x-panel-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+    .v2x-panel-avatar { width: 28px; height: 28px; border-radius: 4px; flex: 0 0 auto; }
+    .v2x-panel-author { color: var(--v2x-fg); font-weight: 700; white-space: nowrap; }
+    .v2x-panel-time { color: var(--v2x-fg); font-size: 12px; opacity: .72; }
+    .v2x-panel-content { color: var(--v2x-fg) !important; line-height: 1.6; overflow-wrap: anywhere; }
+    .v2x-panel-item.v2x-panel-focus { box-shadow: 0 0 0 2px rgba(121, 185, 238, .58); }
+    .v2x-panel-ref {
+      margin: 4px 0 5px;
+      font-size: 12px;
+      color: var(--v2x-context-kind) !important;
+      cursor: pointer;
+    }
+    .v2x-panel-ref:hover { text-decoration: underline; }
+    .v2x-panel-nav { display: flex; align-items: center; gap: 8px; padding: 5px 12px 8px; font-size: 12px; }
+    .v2x-panel-floor-top { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: var(--v2x-soft); color: var(--v2x-fg); font-size: 11px; white-space: nowrap; }
+    .v2x-panel-empty { padding: 30px 12px; text-align: center; opacity: .75; color: var(--v2x-fg); }
   `;
 
   function el(tag, props = {}, children = []) {
@@ -505,6 +583,7 @@
     applyThemeVars();
     getReplies().forEach(refreshFoldState);
     if (conversationMode) renderConversation();
+    if (relatedPanelState) renderRelatedPanelContent(false);
   }
 
   function scheduleThemeRefresh() {
@@ -775,11 +854,260 @@
     meta.content.insertAdjacentElement('beforebegin', card);
   }
 
+  function computeRelatedGroups() {
+    const all = getReplies();
+    const adjacency = new Map(all.map(r => [r, []]));
+    const link = (a, b) => {
+      if (!a || !b || a === b || !adjacency.has(a) || !adjacency.has(b)) return;
+      if (!adjacency.get(a).includes(b)) adjacency.get(a).push(b);
+      if (!adjacency.get(b).includes(a)) adjacency.get(b).push(a);
+    };
+    const allSet = new Set(all);
+    for (const reply of all) {
+      const rel = getRelation(reply);
+      if (!rel?.target || !allSet.has(rel.target)) continue;
+      if (rel.exact || (rel.distance || 999) <= 30) link(reply, rel.target);
+    }
+
+    const visited = new Set();
+    const groups = [];
+    for (const start of all) {
+      if (visited.has(start)) continue;
+      const members = [];
+      const queue = [start];
+      visited.add(start);
+      while (queue.length) {
+        const current = queue.shift();
+        members.push(current);
+        for (const next of adjacency.get(current) || []) {
+          if (!visited.has(next)) { visited.add(next); queue.push(next); }
+        }
+      }
+      if (members.length > 1) {
+        const order = new Map(all.map((r, i) => [r, i]));
+        members.sort((a, b) => order.get(a) - order.get(b));
+        groups.push({ members, anchor: members[0] });
+      }
+    }
+    return groups;
+  }
+
+  function refreshRelatedBadges() {
+    relatedGroups = computeRelatedGroups();
+    relatedGroupByReply = new WeakMap();
+    for (const group of relatedGroups) {
+      group.id = relatedGroups.indexOf(group);
+      for (const member of group.members) relatedGroupByReply.set(member, group);
+    }
+
+    for (const reply of getReplies()) {
+      const group = relatedGroupByReply.get(reply);
+      const meta = getMeta(reply);
+      let btn = reply.querySelector('.v2x-related-btn');
+      if (!group) {
+        btn?.remove();
+        continue;
+      }
+      if (!btn) btn = el('button', { type: 'button', class: 'v2x-related-btn' });
+      const holder = reply.querySelector(':scope .fr');
+      if (holder) holder.prepend(btn);
+      else if (btn.previousElementSibling !== meta.content) meta.content.insertAdjacentElement('afterend', btn);
+      const authors = new Set(group.members.map(r => getMeta(r).author));
+      btn.textContent = `相关对话 ${group.members.length} 条`;
+      btn.title = `查看这组相关回复（${authors.size} 位用户），在原时间顺序下显示`;
+      btn.onclick = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        openRelatedPanel(group, reply);
+      };
+    }
+
+    if (relatedPanelState && relatedPanel) {
+      const currentGroup = relatedGroupByReply.get(relatedPanelState.anchorReply);
+      if (currentGroup) relatedPanelState.group = currentGroup;
+      renderRelatedPanelControls();
+      renderRelatedPanelContent(false);
+    }
+  }
+
+  function clearRelatedMainHighlights() {
+    document.querySelectorAll('.v2x-group-highlight').forEach(node => node.classList.remove('v2x-group-highlight'));
+  }
+
+  function highlightGroupOnPage(members) {
+    clearRelatedMainHighlights();
+    members.forEach(reply => reply.classList.add('v2x-group-highlight'));
+  }
+
+  function ensureRelatedPanel() {
+    if (relatedPanel) return relatedPanel;
+    relatedPanelTitle = el('div', { class: 'v2x-rp-title' });
+    const closeBtn = button('×', () => closeRelatedPanel(), 'v2x-btn v2x-rp-close');
+    closeBtn.title = '关闭（Esc）';
+    closeBtn.setAttribute('aria-label', '关闭相关对话面板');
+    const subtitle = el('div', { class: 'v2x-rp-subtitle', text: '按原时间顺序显示 · 保留原楼层号 · 右侧内容不影响主页面' });
+    relatedPanelPairSelect = el('select', { class: 'v2x-rp-select', 'aria-label': '按两人筛选相关对话' });
+    relatedPanelPairSelect.addEventListener('change', () => {
+      if (!relatedPanelState) return;
+      relatedPanelState.pairKey = relatedPanelPairSelect.value;
+      renderRelatedPanelContent(true);
+    });
+    const showAllBtn = button('显示全部成员', () => {
+      if (!relatedPanelState) return;
+      relatedPanelState.pairKey = '';
+      relatedPanelPairSelect.value = '';
+      renderRelatedPanelContent(true);
+    });
+    relatedPanel = el('aside', { id: 'v2exerer-related-panel', role: 'dialog', 'aria-label': '相关对话', style: 'display:none' }, [
+      el('div', { class: 'v2x-rp-head' }, [
+        el('div', { class: 'v2x-rp-title-row' }, [relatedPanelTitle, closeBtn]),
+        subtitle,
+        el('div', { class: 'v2x-rp-controls' }, [
+          el('span', { class: 'v2x-rp-label', text: '只看两人：' }),
+          relatedPanelPairSelect,
+          showAllBtn,
+        ]),
+      ]),
+    ]);
+    relatedPanelBody = el('div', { class: 'v2x-rp-body' });
+    relatedPanel.append(relatedPanelBody);
+    document.body.append(relatedPanel);
+    return relatedPanel;
+  }
+
+  function pairKeyFor(a, b) { return `${a}|${b}`; }
+
+  function renderRelatedPanelControls() {
+    if (!relatedPanelState || !relatedPanelPairSelect) return;
+    const group = relatedPanelState.group;
+    const counts = new Map();
+    group.members.forEach(reply => {
+      const author = getMeta(reply).author;
+      counts.set(author, (counts.get(author) || 0) + 1);
+    });
+    const participants = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]).slice(0, 10);
+    const select = relatedPanelPairSelect;
+    select.replaceChildren(el('option', { value: '', text: `全部成员（${group.members.length} 条）` }));
+    for (let i = 0; i < participants.length; i++) {
+      for (let j = i + 1; j < participants.length; j++) {
+        const a = participants[i], b = participants[j];
+        const pairMembers = group.members.filter(reply => {
+          const author = getMeta(reply).author;
+          return author === a || author === b;
+        });
+        const key = pairKeyFor(a, b);
+        select.append(el('option', { value: key, text: `${a} ↔ ${b}（${pairMembers.length} 条）` }));
+      }
+    }
+    select.value = relatedPanelState.pairKey;
+  }
+
+  function focusRelatedPanelItem(floor) {
+    if (!relatedPanelBody) return;
+    const card = Array.from(relatedPanelBody.querySelectorAll('.v2x-panel-item')).find(item => Number(item.dataset.panelFloor) === Number(floor));
+    if (!card) return;
+    relatedPanelBody.querySelectorAll('.v2x-panel-focus').forEach(item => item.classList.remove('v2x-panel-focus'));
+    card.classList.add('v2x-panel-focus');
+    const top = card.getBoundingClientRect().top - relatedPanelBody.getBoundingClientRect().top + relatedPanelBody.scrollTop;
+    relatedPanelBody.scrollTo({ top: Math.max(0, top - 12), behavior: 'smooth' });
+  }
+
+  function renderRelatedPanelContent(focusAnchor = false) {
+    if (!relatedPanelState || !relatedPanelBody) return;
+    const { group, pairKey, anchorReply } = relatedPanelState;
+    const pair = pairKey ? pairKey.split('|') : null;
+    const members = pair ? group.members.filter(reply => {
+      const author = getMeta(reply).author;
+      return pair.includes(author);
+    }) : group.members;
+    const authors = new Set(group.members.map(r => getMeta(r).author));
+    relatedPanelTitle.textContent = `相关对话 · ${group.members.length} 条`;
+
+    const body = relatedPanelBody;
+    const oldScroll = body.scrollTop;
+    body.replaceChildren();
+    const summary = el('div', {
+      class: 'v2x-rp-info',
+      text: pair ? `已筛选两人：${pair[0]}、${pair[1]} · 当前 ${members.length} 条（全组共 ${authors.size} 人）` : `共 ${authors.size} 人参与 · 点击“回原位置”可在左侧主页面核对`,
+    });
+    body.append(summary);
+    if (!members.length) {
+      body.append(el('div', { class: 'v2x-panel-empty', text: '这组两人之间没有可显示的回复。' }));
+      return;
+    }
+
+    const memberSet = new Set(group.members);
+    for (const original of members) {
+      const originalMeta = getMeta(original);
+      const avatarSrc = original.querySelector('img.avatar')?.src || '';
+      const avatar = avatarSrc ? el('img', { src: avatarSrc, class: 'v2x-panel-avatar', alt: '' }) : el('span', { class: 'v2x-panel-avatar' });
+      const cardHead = el('div', { class: 'v2x-panel-card-head' }, [
+        avatar,
+        el('span', { class: 'v2x-panel-author', text: originalMeta.author }),
+        el('span', { class: 'v2x-panel-floor-top', text: `原 ${originalMeta.floor} 楼` }),
+        el('span', { class: 'v2x-panel-time', text: originalMeta.ago }),
+      ]);
+      const clone = el('article', { class: 'v2x-clone v2x-panel-item v2x-panel-card' }, [cardHead]);
+      clone.dataset.panelFloor = String(originalMeta.floor);
+
+      const rel = getRelation(original);
+      if (rel?.target && memberSet.has(rel.target) && rel.target !== original) {
+        const tm = getMeta(rel.target);
+        const text = rel.exact ? `↳ 回复 ${rel.floor || tm.floor} 楼 · ${tm.author}` : `↳ 参考 @${rel.username}（原 ${tm.floor} 楼）`;
+        const ref = el('div', { class: 'v2x-panel-ref', text, role: 'button', tabindex: '0' });
+        ref.addEventListener('click', event => {
+          event.preventDefault();
+          event.stopPropagation();
+          focusRelatedPanelItem(tm.floor);
+        });
+        clone.append(ref);
+      }
+
+      const content = originalMeta.content ? originalMeta.content.cloneNode(true) : el('div', { text: originalMeta.text });
+      content.querySelectorAll('.v2x-related-btn').forEach(node => node.remove());
+      content.classList.remove('v2x-folded-content');
+      content.classList.add('v2x-panel-content');
+      clone.append(content);
+      const nav = el('div', { class: 'v2x-panel-nav' }, [
+        button('回到主页面此回复', event => {
+          event.preventDefault();
+          jumpToReply(original);
+        }),
+      ]);
+      clone.append(nav);
+      body.append(clone);
+    }
+
+    if (focusAnchor && anchorReply) {
+      const anchorFloor = getMeta(anchorReply).floor;
+      requestAnimationFrame(() => focusRelatedPanelItem(anchorFloor));
+    } else {
+      body.scrollTop = oldScroll;
+    }
+  }
+
+  function openRelatedPanel(group, anchorReply) {
+    if (!group) return;
+    ensureRelatedPanel();
+    relatedPanelState = { group, anchorReply, pairKey: '' };
+    relatedPanel.style.display = 'flex';
+    highlightGroupOnPage(group.members);
+    renderRelatedPanelControls();
+    renderRelatedPanelContent(true);
+  }
+
+  function closeRelatedPanel() {
+    relatedPanelState = null;
+    if (relatedPanel) relatedPanel.style.display = 'none';
+    clearRelatedMainHighlights();
+  }
+
   function enhanceAll() {
     getReplies().forEach(enhanceReply);
     requestAnimationFrame(() => getReplies().forEach(refreshFoldState));
     applyFilters();
     if (conversationMode && replyBox) renderConversation();
+    refreshRelatedBadges();
   }
 
   function makeClone(reply) {
@@ -975,7 +1303,6 @@
 
     bar.append(
       el('span', { class: 'v2x-brand', text: 'v2exerer' }),
-      convBtn,
       ...densityBtns,
       el('span', { class: 'v2x-sep' }),
       opBtn,
@@ -1006,7 +1333,7 @@
 
     settingsPanel = el('div', { class: 'v2x-popover', style: 'display:none' });
     const options = [
-      ['inlineContext', '直接显示内嵌回复上下文（推荐）'],
+      ['inlineContext', '显示一行回复上下文摘要'],
       ['foldLong', '折叠长回复（约 15 行以上）'],
       ['hoverPreview', '@ 用户与楼层的悬浮预览'],
       ['savePosition', '自动保存阅读位置与新回复标记'],
@@ -1406,7 +1733,10 @@
       }
     });
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') hidePreview();
+      if (event.key === 'Escape') {
+        hidePreview();
+        if (relatedPanelState) closeRelatedPanel();
+      }
     });
     window.addEventListener('scroll', () => {
       if (preview && !preview.hidden) scheduleHidePreview();
@@ -1439,7 +1769,8 @@
     pageInfo();
     enhanceAll();
     buildToolbar();
-    setConversationMode(settings.viewMode === 'conversation', false);
+    setConversationMode(false, true);
+    refreshRelatedBadges();
     insertNewMarker();
     setupPositionTracking();
     setupEvents();
