@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.4.3
+// @version      0.5.0
 // @description  V2EX 跟帖阅读增强：紧凑排版、折叠与筛选、引用预览、新回复位置、按需加载全部回复
 // @author       local
 // @license      MIT
@@ -54,6 +54,10 @@
   let relatedPanelTitle = null;
   let relatedPanelPairSelect = null;
   let relatedPanelState = null;
+  let strictTreeMode = false;
+  let strictTreeContainer = null;
+  let collapsedStrictNodes = new WeakSet();
+  let strictTreeStats = { total: 0, linked: 0, roots: 0, maxDepth: 0 };
   let loadingAll = false;
   let loadAbort = null;
   let themeRefreshTimer = null;
@@ -413,6 +417,37 @@
     .v2x-panel-nav { display: flex; align-items: center; gap: 8px; padding: 5px 12px 8px; font-size: 12px; }
     .v2x-panel-floor-top { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: var(--v2x-soft); color: var(--v2x-fg); font-size: 11px; white-space: nowrap; }
     .v2x-panel-empty { padding: 30px 12px; text-align: center; opacity: .75; color: var(--v2x-fg); }
+    #v2exerer-strict-tree { margin: 8px 0 18px; }
+    .v2x-st-summary {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+      margin: 0 0 9px; padding: 8px 10px;
+      border: 1px solid var(--v2x-border); border-radius: 5px;
+      background: var(--v2x-soft); color: var(--v2x-fg) !important;
+      font-size: 12px;
+    }
+    .v2x-tree-entry {
+      box-sizing: border-box;
+      margin: 0 0 7px;
+      padding-left: 9px;
+      border-left: 2px solid transparent;
+      position: relative;
+    }
+    .v2x-tree-entry.v2x-tree-child { border-left-color: rgba(121, 185, 238, .48); }
+    .v2x-tree-entry-bar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+      margin: 0 0 3px 4px; font-size: 11px;
+      color: var(--v2x-fg); opacity: .86;
+    }
+    .v2x-tree-rel-tag {
+      padding: 1px 6px; border-radius: 3px;
+      background: rgba(121, 185, 238, .12);
+      color: var(--v2x-fg) !important;
+    }
+    .v2x-tree-rel-tag.v2x-floor-tag { border-left: 2px solid #79b9ee; }
+    .v2x-tree-rel-tag.v2x-mention-tag { border-left: 2px dashed rgba(190, 205, 220, .8); }
+    .v2x-tree-path { opacity: .8; }
+    .v2x-tree-collapse-btn { padding: 1px 6px; font-size: 11px; }
+    .v2x-tree-card-wrap .cell { border: 1px solid var(--v2x-border); border-radius: 5px; overflow: hidden; }
   `;
 
   function el(tag, props = {}, children = []) {
@@ -583,6 +618,7 @@
     applyThemeVars();
     getReplies().forEach(refreshFoldState);
     if (conversationMode) renderConversation();
+    if (strictTreeMode) renderStrictTree();
     if (relatedPanelState) renderRelatedPanelContent(false);
   }
 
@@ -1107,7 +1143,176 @@
     requestAnimationFrame(() => getReplies().forEach(refreshFoldState));
     applyFilters();
     if (conversationMode && replyBox) renderConversation();
-    refreshRelatedBadges();
+    if (strictTreeMode && strictTreeContainer) renderStrictTree();
+  }
+
+  function strictSpecifiedFloor(reply) {
+    const text = getMeta(reply).text;
+    const patterns = [
+      /(?:回复|引用)\s*(?:#|第)?\s*(\d{1,5})\s*(?:楼|层)?/,
+      /#(\d{1,5})(?!\d)/,
+      /第\s*(\d{1,4})\s*楼/,
+      /(?:^|[\s，。,.：:（(])(\d{1,4})\s*楼/,
+    ];
+    for (const pattern of patterns) {
+      const match = text.match(pattern);
+      if (match) return Number(match[1]);
+    }
+    return 0;
+  }
+
+  function strictParentFor(reply, all, indexOf) {
+    const meta = getMeta(reply);
+    const selfIndex = indexOf.get(reply);
+    const specified = strictSpecifiedFloor(reply);
+    if (specified) {
+      const target = findReplyByFloor(specified);
+      const targetIndex = target ? indexOf.get(target) : -1;
+      if (target && target !== reply && targetIndex >= 0 && targetIndex < selfIndex) {
+        return { target, kind: 'floor', floor: specified };
+      }
+    }
+
+    const usernames = [];
+    if (meta.content) {
+      meta.content.querySelectorAll('a.v2x-mention[data-username]').forEach(a => {
+        const name = a.dataset.username;
+        if (name && name !== meta.author && !usernames.includes(name)) usernames.push(name);
+      });
+    }
+    if (!usernames.length) {
+      const re = /(?:^|[^A-Za-z0-9_@])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})/g;
+      let m;
+      while ((m = re.exec(meta.text))) {
+        if (m[1] !== meta.author && !usernames.includes(m[1])) usernames.push(m[1]);
+      }
+    }
+    for (const username of usernames) {
+      for (let i = selfIndex - 1; i >= 0; i--) {
+        if (getMeta(all[i]).author === username) {
+          return { target: all[i], kind: 'mention', username, floor: getMeta(all[i]).floor };
+        }
+      }
+    }
+    return null;
+  }
+
+  function setStrictTreeMode(enabled, save = true) {
+    strictTreeMode = !!enabled;
+    settings.strictTree = strictTreeMode;
+    if (save) gmSet(SETTINGS_KEY, settings);
+    if (strictTreeMode && relatedPanelState) closeRelatedPanel();
+    if (strictTreeMode && conversationMode) setConversationMode(false, save);
+    const toggle = toolbar?.querySelector('[data-v2x-strict-tree-toggle]');
+    if (toggle) {
+      toggle.textContent = strictTreeMode ? '楼中楼：开' : '楼中楼：关';
+      toggle.classList.toggle('v2x-active', strictTreeMode);
+    }
+    replyBox?.classList.toggle('v2x-replybox-hidden', strictTreeMode);
+    if (strictTreeMode) {
+      if (!strictTreeContainer) {
+        strictTreeContainer = el('div', { id: 'v2exerer-strict-tree' });
+        if (settingsPanel) settingsPanel.insertAdjacentElement('afterend', strictTreeContainer);
+        else replyBox.insertAdjacentElement('beforebegin', strictTreeContainer);
+      }
+      strictTreeContainer.style.display = '';
+      renderStrictTree();
+    } else if (strictTreeContainer) {
+      strictTreeContainer.style.display = 'none';
+    }
+    applyFilters();
+  }
+
+  function renderStrictTree() {
+    if (!strictTreeContainer || !strictTreeMode) return;
+    const all = getReplies();
+    const indexOf = new Map(all.map((r, i) => [r, i]));
+    const parents = new Map();
+    const relations = new Map();
+    const children = new Map(all.map(r => [r, []]));
+    for (const reply of all) {
+      const rel = strictParentFor(reply, all, indexOf);
+      if (!rel?.target || rel.target === reply) continue;
+      parents.set(reply, rel.target);
+      relations.set(reply, rel);
+      children.get(rel.target).push(reply);
+    }
+
+    const keyOf = new Map(all.map((r, i) => [r, `f${getMeta(r).floor || (i + 1)}`]));
+    strictTreeContainer.replaceChildren();
+    const roots = all.filter(r => !parents.has(r));
+    strictTreeStats = { total: all.length, linked: parents.size, roots: roots.length, maxDepth: 0 };
+
+    const summary = el('div', { class: 'v2x-st-summary' }, [
+      el('strong', { text: '楼中楼（只按明确规则）' }),
+      el('span', { text: `${parents.size} 条挂入父回复 · ${all.length - parents.size} 条顶层 · 层级不限、缩进最多 3 层` }),
+    ]);
+    const expandAllBtn = button('全部展开', () => {
+      collapsedStrictNodes = new WeakSet();
+      renderStrictTree();
+      applyFilters();
+    });
+    const collapseDeepBtn = button('只留顶层', () => {
+      for (const r of all) if (children.get(r).length) collapsedStrictNodes.add(r);
+      renderStrictTree();
+      applyFilters();
+    });
+    summary.append(expandAllBtn, collapseDeepBtn);
+    strictTreeContainer.append(summary);
+
+    const emit = (reply, depth, ancestorKeys, ancestorFloors) => {
+      strictTreeStats.maxDepth = Math.max(strictTreeStats.maxDepth, depth);
+      const meta = getMeta(reply);
+      const kids = children.get(reply) || [];
+      const collapsed = collapsedStrictNodes.has(reply);
+      const entry = el('div', { class: `v2x-tree-entry${depth > 0 ? ' v2x-tree-child' : ''}` });
+      entry.dataset.v2xKey = keyOf.get(reply);
+      entry.dataset.v2xFloor = String(meta.floor);
+      entry.dataset.v2xAuthor = meta.author;
+      entry.dataset.v2xDepth = String(depth);
+      entry.dataset.v2xAncestors = JSON.stringify(ancestorKeys);
+      entry.style.marginLeft = `${Math.min(depth, 3) * 24}px`;
+
+      const bar = el('div', { class: 'v2x-tree-entry-bar' });
+      const rel = relations.get(reply);
+      if (rel) {
+        bar.append(el('span', {
+          class: `v2x-tree-rel-tag ${rel.kind === 'floor' ? 'v2x-floor-tag' : 'v2x-mention-tag'}`,
+          text: rel.kind === 'floor' ? `指定回复原 ${rel.floor} 楼` : `@${rel.username} · 接其原 ${rel.floor} 楼回复`,
+        }));
+        if (depth > 3) {
+          const pathFloors = [...ancestorFloors, rel.floor].slice(-4);
+          bar.append(el('span', { class: 'v2x-tree-path', text: `路径：${pathFloors.join(' › ')}` }));
+        }
+      } else if (kids.length) {
+        bar.append(el('span', { class: 'v2x-tree-rel-tag', text: `对话起点 · 原 ${meta.floor} 楼` }));
+      } else {
+        bar.append(el('span', { class: 'v2x-tree-path', text: '原位置（无指定楼层或有效 @ 父楼层）' }));
+      }
+
+      if (kids.length) {
+        bar.append(button(collapsed ? `展开 ${kids.length} 条` : `收起 ${kids.length} 条`, () => {
+          if (collapsedStrictNodes.has(reply)) collapsedStrictNodes.delete(reply);
+          else collapsedStrictNodes.add(reply);
+          renderStrictTree();
+          applyFilters();
+        }, 'v2x-btn v2x-tree-collapse-btn'));
+      }
+      entry.append(bar);
+      const clone = makeClone(reply);
+      clone.querySelectorAll('.v2x-related-btn, .v2x-context').forEach(node => node.remove());
+      entry.append(el('div', { class: 'v2x-tree-card-wrap' }, [clone]));
+      strictTreeContainer.append(entry);
+
+      if (!collapsed) {
+        for (const child of kids) {
+          emit(child, depth + 1, [...ancestorKeys, keyOf.get(reply)], [...ancestorFloors, meta.floor]);
+        }
+      }
+    };
+
+    for (const root of roots) emit(root, 0, [], []);
+    applyFilters();
   }
 
   function makeClone(reply) {
@@ -1230,6 +1435,22 @@
         clone.style.display = visible ? '' : 'none';
       });
     }
+    if (strictTreeContainer) {
+      const entries = Array.from(strictTreeContainer.querySelectorAll('.v2x-tree-entry'));
+      const keep = new Set();
+      for (const entry of entries) {
+        const author = entry.dataset.v2xAuthor || '';
+        const visible = (!onlyOP || author === op) && (!selectedUsers.size || selectedUsers.has(author));
+        if (visible) keep.add(entry.dataset.v2xKey);
+      }
+      if (onlyOP || selectedUsers.size) {
+        for (const entry of entries) {
+          if (!keep.has(entry.dataset.v2xKey)) continue;
+          try { JSON.parse(entry.dataset.v2xAncestors || '[]').forEach(key => keep.add(key)); } catch (_) {}
+        }
+      }
+      for (const entry of entries) entry.style.display = keep.has(entry.dataset.v2xKey) ? '' : 'none';
+    }
     const count = toolbar?.querySelector('[data-v2x-count]');
     if (count) count.textContent = shown === all.length ? `${all.length} 条` : `显示 ${shown}/${all.length}`;
     toolbar?.querySelector('[data-v2x-only-op]')?.classList.toggle('v2x-active', onlyOP);
@@ -1303,6 +1524,12 @@
 
     bar.append(
       el('span', { class: 'v2x-brand', text: 'v2exerer' }),
+      (() => {
+        const b = button('楼中楼：开', () => setStrictTreeMode(!strictTreeMode));
+        b.dataset.v2xStrictTreeToggle = '1';
+        b.classList.add('v2x-active');
+        return b;
+      })(),
       ...densityBtns,
       el('span', { class: 'v2x-sep' }),
       opBtn,
@@ -1378,13 +1605,35 @@
 
   function jumpToReply(reply, push = true) {
     if (!reply) return;
+    const floor = getMeta(reply).floor;
+    if (strictTreeMode && strictTreeContainer) {
+      onlyOP = false;
+      selectedUsers.clear();
+      collapsedStrictNodes = new WeakSet();
+      renderStrictTree();
+      applyFilters();
+      rebuildUserPanel();
+      const visual = strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${floor}"]`) || reply;
+      if (push) {
+        const pool = Array.from(strictTreeContainer.querySelectorAll('.v2x-tree-entry')).filter(e => e.style.display !== 'none');
+        const current = pool.find(e => e.getBoundingClientRect().bottom > 120) || visual;
+        positionHistory.push({ floor: Number(current.dataset.v2xFloor) || floor, scrollY: window.scrollY });
+        if (positionHistory.length > 30) positionHistory.shift();
+        const back = toolbar?.querySelector('[data-v2x-back]');
+        if (back) back.disabled = false;
+      }
+      visual.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      visual.classList.remove('v2x-flash');
+      void visual.offsetWidth;
+      visual.classList.add('v2x-flash');
+      return;
+    }
     if (reply.style.display === 'none') {
       onlyOP = false;
       selectedUsers.clear();
       applyFilters();
       rebuildUserPanel();
     }
-    const floor = getMeta(reply).floor;
     let visual = reply;
     if (conversationMode && conversationTree) {
       const clone = Array.from(conversationTree.querySelectorAll('.v2x-clone')).find(c => Number(c.dataset.v2xFloor) === floor);
@@ -1553,18 +1802,21 @@
     let timer = null;
     const save = () => {
       if (!settings.savePosition) return;
-      const pool = conversationMode && conversationTree
-        ? Array.from(conversationTree.querySelectorAll('.v2x-clone')).filter(r => r.style.display !== 'none')
-        : getReplies().filter(r => r.style.display !== 'none');
+      const treeActive = (strictTreeMode && strictTreeContainer) || (conversationMode && conversationTree);
+      const pool = strictTreeMode && strictTreeContainer
+        ? Array.from(strictTreeContainer.querySelectorAll('.v2x-tree-entry')).filter(r => r.style.display !== 'none')
+        : conversationMode && conversationTree
+          ? Array.from(conversationTree.querySelectorAll('.v2x-clone')).filter(r => r.style.display !== 'none')
+          : getReplies().filter(r => r.style.display !== 'none');
       let anchor = pool[0];
       let maxRead = initialReadId || initialState.maxReadId || 0;
       for (const r of pool) {
         const rect = r.getBoundingClientRect();
         if (rect.top <= 150) anchor = r;
-        if (!conversationMode && rect.bottom < window.innerHeight - 30) maxRead = Math.max(maxRead, getMeta(r).id || 0);
+        if (!treeActive && rect.bottom < window.innerHeight - 30) maxRead = Math.max(maxRead, getMeta(r).id || 0);
       }
-      const floor = anchor ? (conversationMode ? Number(anchor.dataset.v2xFloor) : getMeta(anchor).floor) : 1;
-      if (conversationMode) {
+      const floor = anchor ? (treeActive ? Number(anchor.dataset.v2xFloor) : getMeta(anchor).floor) : 1;
+      if (treeActive) {
         for (const original of getReplies()) {
           if (getMeta(original).floor <= floor) maxRead = Math.max(maxRead, getMeta(original).id || 0);
         }
@@ -1770,7 +2022,7 @@
     enhanceAll();
     buildToolbar();
     setConversationMode(false, true);
-    refreshRelatedBadges();
+    setStrictTreeMode(settings.strictTree !== false, false);
     insertNewMarker();
     setupPositionTracking();
     setupEvents();
