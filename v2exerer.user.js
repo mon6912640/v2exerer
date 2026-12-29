@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.5.0
+// @version      0.5.1
 // @description  V2EX 跟帖阅读增强：紧凑排版、折叠与筛选、引用预览、新回复位置、按需加载全部回复
 // @author       local
 // @license      MIT
@@ -427,12 +427,15 @@
     }
     .v2x-tree-entry {
       box-sizing: border-box;
-      margin: 0 0 7px;
-      padding-left: 9px;
-      border-left: 2px solid transparent;
+      margin: 0;
+      padding-left: 0;
+      border-left: 0;
       position: relative;
     }
-    .v2x-tree-entry.v2x-tree-child { border-left-color: rgba(121, 185, 238, .48); }
+    .v2x-guide-line {
+      position: absolute; top: 0; bottom: 0; width: 2px;
+      border-radius: 1px; opacity: .78; pointer-events: none;
+    }
     .v2x-tree-entry-bar {
       display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
       margin: 0 0 3px 4px; font-size: 11px;
@@ -447,7 +450,12 @@
     .v2x-tree-rel-tag.v2x-mention-tag { border-left: 2px dashed rgba(190, 205, 220, .8); }
     .v2x-tree-path { opacity: .8; }
     .v2x-tree-collapse-btn { padding: 1px 6px; font-size: 11px; }
-    .v2x-tree-card-wrap .cell { border: 1px solid var(--v2x-border); border-radius: 5px; overflow: hidden; }
+    .v2x-tree-card-wrap { margin-bottom: 7px; }
+    .v2x-tree-card-wrap .cell {
+      border: 1px solid var(--v2x-border);
+      border-left: 3px solid var(--v2x-node-color, #79b9ee) !important;
+      border-radius: 5px; overflow: hidden;
+    }
   `;
 
   function el(tag, props = {}, children = []) {
@@ -1223,6 +1231,8 @@
     applyFilters();
   }
 
+  const TREE_LEVEL_COLORS = ['#4fc3f7', '#81c784', '#ffb74d', '#ba68c8', '#f06292', '#4db6ac', '#ffd54f'];
+
   function renderStrictTree() {
     if (!strictTreeContainer || !strictTreeMode) return;
     const all = getReplies();
@@ -1245,7 +1255,7 @@
 
     const summary = el('div', { class: 'v2x-st-summary' }, [
       el('strong', { text: '楼中楼（只按明确规则）' }),
-      el('span', { text: `${parents.size} 条挂入父回复 · ${all.length - parents.size} 条顶层 · 层级不限、缩进最多 3 层` }),
+      el('span', { text: `${parents.size} 条挂入父回复 · ${all.length - parents.size} 条顶层 · 彩色竖线对应各层缩进，层级不限、缩进最多 3 层` }),
     ]);
     const expandAllBtn = button('全部展开', () => {
       collapsedStrictNodes = new WeakSet();
@@ -1271,7 +1281,15 @@
       entry.dataset.v2xAuthor = meta.author;
       entry.dataset.v2xDepth = String(depth);
       entry.dataset.v2xAncestors = JSON.stringify(ancestorKeys);
-      entry.style.marginLeft = `${Math.min(depth, 3) * 24}px`;
+      const visualDepth = Math.min(depth, 3);
+      entry.style.marginLeft = '0';
+      entry.style.paddingLeft = `${visualDepth * 28}px`;
+      for (let level = 0; level < visualDepth; level++) {
+        const line = el('span', { class: 'v2x-guide-line' });
+        line.style.left = `${level * 28 + 8}px`;
+        line.style.backgroundColor = TREE_LEVEL_COLORS[level % TREE_LEVEL_COLORS.length];
+        entry.append(line);
+      }
 
       const bar = el('div', { class: 'v2x-tree-entry-bar' });
       const rel = relations.get(reply);
@@ -1301,7 +1319,9 @@
       entry.append(bar);
       const clone = makeClone(reply);
       clone.querySelectorAll('.v2x-related-btn, .v2x-context').forEach(node => node.remove());
-      entry.append(el('div', { class: 'v2x-tree-card-wrap' }, [clone]));
+      const cardWrap = el('div', { class: 'v2x-tree-card-wrap' }, [clone]);
+      cardWrap.style.setProperty('--v2x-node-color', TREE_LEVEL_COLORS[depth % TREE_LEVEL_COLORS.length]);
+      entry.append(cardWrap);
       strictTreeContainer.append(entry);
 
       if (!collapsed) {
