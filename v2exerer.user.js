@@ -1,0 +1,1460 @@
+// ==UserScript==
+// @name         v2exerer
+// @namespace    https://github.com/local/v2exerer
+// @version      0.3.1
+// @description  V2EX 跟帖阅读增强：紧凑排版、折叠与筛选、引用预览、新回复位置、按需加载全部回复
+// @author       local
+// @license      MIT
+// @match        https://www.v2ex.com/t/*
+// @match        https://v2ex.com/t/*
+// @run-at       document-idle
+// @noframes
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_addStyle
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  const SCRIPT_ID = 'v2exerer';
+  const SETTINGS_KEY = 'v2exerer:settings:v1';
+  const STATE_PREFIX = 'v2exerer:state:v1:';
+  const topicMatch = location.pathname.match(/^\/t\/(\d+)/);
+  if (!topicMatch) return;
+
+  const topicId = topicMatch[1];
+  const defaults = {
+    density: 'compact',
+    foldLong: true,
+    hoverPreview: true,
+    savePosition: true,
+    inlineContext: true,
+    viewMode: 'conversation',
+  };
+  let settings = { ...defaults };
+  let replyBox = null;
+  let toolbar = null;
+  let userPanel = null;
+  let settingsPanel = null;
+  let newMarker = null;
+  let preview = null;
+  let previewTimer = null;
+  let hidePreviewTimer = null;
+  let activePreviewAnchor = null;
+  let onlyOP = false;
+  let selectedUsers = new Set();
+  let conversationMode = false;
+  let conversationTree = null;
+  let renderingTree = false;
+  let loadingAll = false;
+  let loadAbort = null;
+  let themeRefreshTimer = null;
+  let themeCheckTimer = null;
+  let lastThemeSignature = '';
+  let initialReadId = 0;
+  let resumeFloor = 0;
+  let initialState = {};
+  const metaCache = new WeakMap();
+  const expandedReplies = new WeakSet();
+  const collapsedThreads = new WeakSet();
+  const positionHistory = [];
+  const loadedPages = new Set();
+
+  const css = `
+    :root {
+      --v2x-border: rgba(128, 140, 150, .28);
+      --v2x-soft: rgba(128, 140, 150, .11);
+      --v2x-accent: #6ba4d9;
+      --v2x-bg: #222e38;
+      --v2x-fg: #d8dee4;
+      --v2x-context-bg: #edf4fb;
+      --v2x-context-hover: #e2eefb;
+      --v2x-context-soft-bg: #f0f2f4;
+      --v2x-context-kind: #216ba6;
+    }
+    :root[data-v2x-theme='dark'] .v2x-toolbar,
+    :root[data-v2x-theme='dark'] .v2x-popover,
+    :root[data-v2x-theme='dark'] .v2x-context,
+    :root[data-v2x-theme='dark'] #v2x-preview { color-scheme: dark; }
+    :root[data-v2x-theme='light'] .v2x-toolbar,
+    :root[data-v2x-theme='light'] .v2x-popover,
+    :root[data-v2x-theme='light'] .v2x-context,
+    :root[data-v2x-theme='light'] #v2x-preview { color-scheme: light; }
+    :root[data-v2x-theme='dark'] {
+      --v2x-context-bg: rgba(55, 94, 128, .34);
+      --v2x-context-hover: rgba(65, 110, 150, .44);
+      --v2x-context-soft-bg: rgba(105, 118, 130, .2);
+      --v2x-context-kind: #a6d7ff;
+    }
+    .v2x-toolbar, .v2x-popover {
+      box-sizing: border-box;
+      font: 13px/1.45 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--v2x-fg);
+    }
+    .v2x-toolbar {
+      position: sticky;
+      top: 6px;
+      z-index: 80;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 10px 0 8px;
+      padding: 7px 9px;
+      border: 1px solid var(--v2x-border);
+      border-radius: 6px;
+      background: var(--v2x-bg);
+      box-shadow: 0 3px 14px rgba(0, 0, 0, .16);
+    }
+    .v2x-brand { font-weight: 700; margin-right: 4px; white-space: nowrap; color: var(--v2x-accent); }
+    .v2x-spacer { flex: 1; min-width: 4px; }
+    .v2x-sep { width: 1px; height: 20px; background: var(--v2x-border); margin: 0 2px; }
+    .v2x-btn, .v2x-density-btn {
+      appearance: none;
+      border: 1px solid var(--v2x-border);
+      border-radius: 4px;
+      background: transparent;
+      color: var(--v2x-fg);
+      padding: 4px 8px;
+      cursor: pointer;
+      font: inherit;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+    .v2x-btn:hover, .v2x-density-btn:hover { background: var(--v2x-soft); }
+    .v2x-btn:disabled { opacity: .55; cursor: default; }
+    .v2x-btn.v2x-active, .v2x-density-btn.v2x-active {
+      background: rgba(107, 164, 217, .20);
+      border-color: rgba(107, 164, 217, .55);
+      color: var(--v2x-fg);
+    }
+    .v2x-count { font-size: 12px; opacity: .76; white-space: nowrap; }
+    .v2x-popover {
+      border: 1px solid var(--v2x-border);
+      border-radius: 6px;
+      background: var(--v2x-bg);
+      margin: 0 0 8px;
+      padding: 9px 11px;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, .18);
+    }
+    .v2x-user-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 5px 12px;
+      max-height: 210px;
+      overflow: auto;
+      margin-top: 7px;
+    }
+    .v2x-check { display: flex; align-items: center; gap: 6px; cursor: pointer; overflow-wrap: anywhere; }
+    .v2x-panel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+    .v2x-note { opacity: .68; font-size: 12px; }
+    .v2x-density-comfortable .v2x-reply > table td { padding-top: 15px !important; padding-bottom: 15px !important; }
+    .v2x-density-compact .v2x-reply > table td { padding-top: 9px !important; padding-bottom: 9px !important; }
+    .v2x-reply { position: relative; transition: background-color .5s ease, box-shadow .5s ease; }
+    .v2x-reply .avatar { width: 38px !important; height: 38px !important; border-radius: 4px; }
+    .v2x-density-compact .v2x-reply .reply_content { margin-top: 5px; line-height: 1.62; }
+    .v2x-reply .reply_content { overflow-wrap: anywhere; }
+    .v2x-op-badge {
+      display: inline-block;
+      margin-left: 5px;
+      padding: 0 4px;
+      border-radius: 3px;
+      font-size: 11px;
+      line-height: 17px;
+      vertical-align: 1px;
+      color: #b8d9f6;
+      background: rgba(80, 145, 205, .24);
+    }
+    .v2x-fold-btn {
+      appearance: none;
+      border: 0;
+      padding: 2px 5px;
+      margin-right: 6px;
+      border-radius: 3px;
+      background: var(--v2x-soft);
+      color: inherit;
+      opacity: .78;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .v2x-fold-btn:hover { opacity: 1; }
+    .v2x-folded-content { max-height: 255px; overflow: hidden; position: relative; }
+    .v2x-folded-content::after {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 42px;
+      pointer-events: none;
+      background: linear-gradient(transparent, var(--v2x-bg));
+    }
+    .v2x-reply img:not([width='18']):not([height='18']) {
+      max-height: 420px;
+      max-width: 100%;
+      object-fit: contain;
+      cursor: zoom-in;
+    }
+    .v2x-reply img.v2x-img-full { max-height: none !important; }
+    .v2x-code-wrap { position: relative; }
+    .v2x-code-copy {
+      position: absolute;
+      top: 5px; right: 6px;
+      z-index: 2;
+      border: 1px solid var(--v2x-border);
+      border-radius: 3px;
+      background: var(--v2x-bg);
+      color: var(--v2x-fg);
+      padding: 2px 6px;
+      font-size: 11px;
+      opacity: .72;
+      cursor: pointer;
+    }
+    .v2x-code-wrap:hover .v2x-code-copy { opacity: 1; }
+    .v2x-ref, a.v2x-mention {
+      border-bottom: 1px dotted rgba(107, 164, 217, .7);
+    }
+    .v2x-context-chip {
+      display: inline-block;
+      margin: 5px 5px 0 0;
+      padding: 1px 6px;
+      border-radius: 3px;
+      background: var(--v2x-soft);
+      font-size: 12px;
+      text-decoration: none !important;
+    }
+    .v2x-new-marker {
+      padding: 7px 14px;
+      border-left: 3px solid #65b981;
+      background: rgba(101, 185, 129, .12);
+      color: inherit;
+      font-size: 12px;
+    }
+    .v2x-page-marker {
+      padding: 6px 14px;
+      border-top: 1px dashed var(--v2x-border);
+      border-bottom: 1px dashed var(--v2x-border);
+      text-align: center;
+      font-size: 12px;
+      opacity: .72;
+    }
+    .v2x-flash { animation: v2x-flash 1.9s ease; }
+    @keyframes v2x-flash {
+      0%, 25% { box-shadow: inset 3px 0 0 #7bb7ec; background-color: rgba(107, 164, 217, .24); }
+      100% { box-shadow: none; background-color: transparent; }
+    }
+    #v2x-preview {
+      position: fixed;
+      z-index: 2147483000;
+      width: min(410px, calc(100vw - 24px));
+      max-height: min(390px, calc(100vh - 24px));
+      overflow: auto;
+      padding: 11px 12px;
+      border: 1px solid var(--v2x-border);
+      border-radius: 7px;
+      background: var(--v2x-bg);
+      color: var(--v2x-fg);
+      box-shadow: 0 10px 34px rgba(0, 0, 0, .38);
+      font: 13px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+    }
+    #v2x-preview[hidden] { display: none; }
+    .v2x-preview-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-bottom: 6px; }
+    .v2x-preview-head strong { color: var(--v2x-accent); }
+    .v2x-preview-meta { font-size: 12px; opacity: .7; }
+    .v2x-preview-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .v2x-preview-actions { display: flex; gap: 7px; margin-top: 9px; flex-wrap: wrap; }
+    #v2x-status { font-size: 12px; opacity: .8; }
+    .v2x-context {
+      box-sizing: border-box;
+      margin: 5px 0 7px;
+      padding: 7px 10px 7px 11px;
+      border: 1px solid rgba(107, 164, 217, .24);
+      border-left: 3px solid #79b9ee;
+      border-radius: 4px;
+      background: var(--v2x-context-bg);
+      color: var(--v2x-fg) !important;
+      cursor: pointer;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    .v2x-context:hover { background: var(--v2x-context-hover); }
+    .v2x-context[data-exact='false'] { border-left-style: dashed; border-left-color: rgba(150, 180, 210, .8); background: var(--v2x-context-soft-bg); }
+    .v2x-context-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--v2x-fg) !important; }
+    .v2x-context-kind { color: var(--v2x-context-kind) !important; font-weight: 600; }
+    .v2x-context[data-exact='false'] .v2x-context-kind { color: var(--v2x-fg) !important; opacity: 1; font-weight: 600; }
+    .v2x-context-floor { padding: 0 5px; border-radius: 3px; background: rgba(150, 180, 210, .2); color: var(--v2x-fg) !important; font-size: 11px; opacity: 1; }
+    .v2x-context-action { margin-left: auto; opacity: 1; font-size: 12px; color: var(--v2x-fg) !important; }
+    .v2x-context-excerpt {
+      margin-top: 3px;
+      color: var(--v2x-fg) !important;
+      opacity: 1;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .v2x-conversation-tree { margin: 8px 0 16px; }
+    .v2x-tree-summary {
+      margin: 0 0 8px;
+      padding: 7px 11px;
+      border: 1px solid var(--v2x-border);
+      border-radius: 5px;
+      font-size: 12px;
+      background: var(--v2x-soft);
+    }
+    .v2x-thread {
+      margin: 0 0 10px;
+      border: 1px solid var(--v2x-border);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--v2x-bg);
+    }
+    .v2x-thread > .v2x-clone { border-bottom-color: transparent; }
+    .v2x-children {
+      margin-left: 38px;
+      padding: 0 8px 4px 10px;
+      border-left: 2px solid rgba(107, 164, 217, .45);
+      background: rgba(107, 164, 217, .035);
+    }
+    .v2x-thread-toggle {
+      appearance: none;
+      width: calc(100% - 20px);
+      margin: 5px 10px 3px;
+      padding: 4px 7px;
+      border: 0;
+      border-radius: 4px;
+      background: var(--v2x-soft);
+      color: var(--v2x-fg);
+      text-align: left;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .v2x-thread-toggle:hover { background: rgba(107, 164, 217, .15); }
+    .v2x-thread-children .v2x-clone { margin-bottom: 4px; border: 1px solid var(--v2x-border); border-radius: 4px; }
+    .v2x-thread-children { margin-top: 3px; }
+    .v2x-thread-children.v2x-collapsed { display: none; }
+    .v2x-replybox-hidden { display: none !important; }
+  `;
+
+  function el(tag, props = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (key === 'class') node.className = value;
+      else if (key === 'text') node.textContent = value;
+      else if (key === 'dataset') Object.assign(node.dataset, value);
+      else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
+      else if (value !== undefined && value !== null) node.setAttribute(key, value);
+    }
+    for (const child of children) node.append(child);
+    return node;
+  }
+
+  function button(text, onClick, className = 'v2x-btn') {
+    return el('button', { type: 'button', class: className, text, onclick: onClick });
+  }
+
+  function gmGet(key, fallback) {
+    try { return Promise.resolve(GM_getValue(key, fallback)); }
+    catch (_) { return Promise.resolve(fallback); }
+  }
+
+  function gmSet(key, value) {
+    try { return Promise.resolve(GM_setValue(key, value)); }
+    catch (_) { return Promise.resolve(); }
+  }
+
+  function getReplies(root = (replyBox || document)) {
+    return Array.from(root.querySelectorAll('.cell')).filter(cell => cell.querySelector(':scope > table .reply_content, :scope .reply_content'));
+  }
+
+  function getContent(reply) {
+    return reply.querySelector('.reply_content');
+  }
+
+  function getMeta(reply) {
+    if (metaCache.has(reply)) return metaCache.get(reply);
+    const content = getContent(reply);
+    const authorLink = reply.querySelector('strong a[href*="/member/"], a.dark[href^="/member/"]');
+    const author = authorLink ? authorLink.textContent.trim() : (authorLink?.href.split('/member/')[1] || '未知用户');
+    const noText = reply.querySelector('.no')?.textContent.trim() || '';
+    const floor = parseInt(noText.match(/\d+/)?.[0] || '0', 10) || 0;
+    const idMatch = String(reply.id || '').match(/(?:^r)(\d+)$/i) || String(reply.id || '').match(/(\d{5,})/);
+    const id = idMatch ? Number(idMatch[1]) : 0;
+    const ago = reply.querySelector('.ago')?.textContent.trim() || '';
+    const meta = {
+      author,
+      floor,
+      id,
+      ago,
+      content,
+      key: id ? `id:${id}` : `floor:${floor}`,
+      text: content ? content.innerText.trim() : '',
+    };
+    metaCache.set(reply, meta);
+    return meta;
+  }
+
+  function getOPName() {
+    const candidates = [
+      document.querySelector('.topic_info a[href^="/member/"]'),
+      document.querySelector('#Wrapper .box .header small.gray a[href^="/member/"]'),
+      document.querySelector('#Wrapper .box .header a[href^="/member/"]'),
+    ].filter(Boolean);
+    if (candidates[0]) return candidates[0].textContent.trim();
+    const first = getReplies()[0];
+    return first ? getMeta(first).author : '';
+  }
+
+  function findReplyBox() {
+    const first = getReplies()[0];
+    return first ? (first.closest('.box') || first.parentElement) : null;
+  }
+
+  function numericCompare(a, b) {
+    return (getMeta(a).floor || 0) - (getMeta(b).floor || 0);
+  }
+
+  function findReplyByFloor(floor) {
+    const wanted = Number(floor);
+    return getReplies().find(r => getMeta(r).floor === wanted) || null;
+  }
+
+  function findRelatedByUser(username, fromReply) {
+    const all = getReplies();
+    const fromIndex = fromReply ? all.indexOf(fromReply) : all.length - 1;
+    const preceding = all.slice(0, Math.max(0, fromIndex)).reverse().find(r => getMeta(r).author === username);
+    if (preceding) return preceding;
+    return all.slice().reverse().find(r => getMeta(r).author === username) || null;
+  }
+
+  function parseCssColor(value) {
+    const match = String(value || '').match(/rgba?\(([^)]+)\)/);
+    if (!match) return null;
+    const parts = match[1].split(/[,\s/]+/).map(Number).filter(n => !Number.isNaN(n));
+    if (parts.length < 3) return null;
+    return { rgb: parts.slice(0, 3), alpha: parts.length > 3 ? parts[3] : 1 };
+  }
+
+  function relativeLuminance(rgb) {
+    const channels = rgb.map(v => {
+      const x = v / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  }
+
+  function contrastRatio(a, b) {
+    const la = relativeLuminance(a), lb = relativeLuminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  function mixRgb(a, b, ratio) {
+    return a.map((v, i) => Math.round(v * (1 - ratio) + b[i] * ratio));
+  }
+
+  function rgbString(rgb) {
+    return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+  }
+
+  function opaqueBackgroundFrom(element) {
+    let current = element;
+    while (current && current.nodeType === 1) {
+      const parsed = parseCssColor(getComputedStyle(current).backgroundColor);
+      if (parsed && parsed.alpha > 0.85) return parsed.rgb;
+      current = current.parentElement;
+    }
+    return [32, 43, 53];
+  }
+
+  function currentThemeSample() {
+    const sample = getReplies()[0];
+    const content = sample && getContent(sample);
+    const bg = opaqueBackgroundFrom(content || sample || document.body);
+    const rawFg = content ? parseCssColor(getComputedStyle(content).color)?.rgb : null;
+    return { bg, rawFg, htmlClass: document.documentElement.className, bodyClass: document.body.className };
+  }
+
+  function applyThemeVars() {
+    const root = document.documentElement;
+    const { bg, rawFg } = currentThemeSample();
+    const lum = relativeLuminance(bg);
+    const dark = lum < 0.22;
+    const safeFg = [245, 247, 250], safeDarkFg = [30, 36, 44];
+    let fg = rawFg || (dark ? safeFg : safeDarkFg);
+    if (contrastRatio(fg, bg) < 4.5) fg = dark ? safeFg : safeDarkFg;
+
+    const contextBg = mixRgb(bg, dark ? [105, 155, 200] : [55, 125, 195], dark ? 0.18 : 0.10);
+    const contextHover = mixRgb(bg, dark ? [115, 170, 220] : [45, 115, 190], dark ? 0.25 : 0.15);
+    const contextSoft = mixRgb(bg, [135, 148, 162], dark ? 0.14 : 0.08);
+    root.style.setProperty('--v2x-bg', rgbString(bg));
+    root.style.setProperty('--v2x-fg', rgbString(fg));
+    root.style.setProperty('--v2x-context-bg', rgbString(contextBg));
+    root.style.setProperty('--v2x-context-hover', rgbString(contextHover));
+    root.style.setProperty('--v2x-context-soft-bg', rgbString(contextSoft));
+    root.style.setProperty('--v2x-context-kind', dark ? '#a6d7ff' : '#1f64a0');
+    root.dataset.v2xTheme = dark ? 'dark' : 'light';
+  }
+
+  function themeSignature() {
+    const s = currentThemeSample();
+    return JSON.stringify([s.bg, s.rawFg, s.htmlClass, s.bodyClass, getComputedStyle(document.documentElement).colorScheme]);
+  }
+
+  function refreshThemeDependentUI() {
+    applyThemeVars();
+    getReplies().forEach(refreshFoldState);
+    if (conversationMode) renderConversation();
+  }
+
+  function scheduleThemeRefresh() {
+    clearTimeout(themeRefreshTimer);
+    themeRefreshTimer = setTimeout(() => {
+      refreshThemeDependentUI();
+      // 主题切换若带过渡动画，动画结束后再校正一次计算颜色。
+      setTimeout(() => refreshThemeDependentUI(), 650);
+    }, 120);
+  }
+
+  function checkThemeChange(force = false) {
+    const signature = themeSignature();
+    if (force || signature !== lastThemeSignature) {
+      lastThemeSignature = signature;
+      scheduleThemeRefresh();
+    }
+  }
+
+  function setupThemeTracking() {
+    applyThemeVars();
+    lastThemeSignature = themeSignature();
+    const scheduleCheck = () => {
+      clearTimeout(themeCheckTimer);
+      themeCheckTimer = setTimeout(() => checkThemeChange(), 80);
+    };
+    const observer = new MutationObserver(scheduleCheck);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'theme'] });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+    observer.observe(document.head, {
+      attributes: true, childList: true, subtree: true,
+      attributeFilter: ['href', 'rel', 'disabled', 'media'],
+    });
+    try {
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => scheduleThemeRefresh());
+    } catch (_) {}
+    // 兜底处理通过外部脚本修改样式表变量、但未产生 DOM 属性的主题切换。
+    setInterval(() => checkThemeChange(), 1500);
+    document.addEventListener('click', event => {
+      if (event.target.closest('[class*="theme" i], [class*="dark" i], [class*="light" i], [data-theme], #settings, a[href*="settings"]')) {
+        setTimeout(() => checkThemeChange(true), 300);
+        setTimeout(() => checkThemeChange(true), 1000);
+      }
+    }, true);
+  }
+
+  function enhanceReply(reply) {
+    reply.classList.add('v2x-reply');
+    const meta = getMeta(reply);
+    if (meta.floor) reply.dataset.v2xFloor = String(meta.floor);
+    if (meta.author && meta.author === getOPName() && !reply.querySelector(':scope .v2x-op-badge')) {
+      const authorLink = reply.querySelector('strong a[href*="/member/"]');
+      if (authorLink) authorLink.insertAdjacentElement('afterend', el('span', { class: 'v2x-op-badge', text: '楼主' }));
+    }
+
+    const foldBtn = reply.querySelector(':scope .v2x-fold-btn');
+    if (!foldBtn && meta.content) {
+      const holder = reply.querySelector(':scope .fr') || meta.content;
+      const btn = el('button', {
+        type: 'button', class: 'v2x-fold-btn', text: '折叠', 'data-v2x-fold': '1',
+      });
+      btn.style.display = 'none';
+      btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleFold(reply);
+      });
+      holder.prepend(btn);
+    }
+
+    if (meta.content && !meta.content.dataset.v2xContentEnhanced) {
+      meta.content.dataset.v2xContentEnhanced = '1';
+      linkifyReferences(meta.content);
+      linkifyMentions(meta.content);
+      enhanceCode(meta.content);
+      meta.content.addEventListener('click', event => {
+        const img = event.target.closest('img');
+        if (img && meta.content.contains(img) && (img.naturalWidth > 180 || img.naturalHeight > 180)) {
+          if (!img.closest('a') || event.shiftKey) event.preventDefault();
+          if (!img.closest('a') || img.naturalWidth > 900 || img.naturalHeight > 500) {
+            event.preventDefault();
+            img.classList.toggle('v2x-img-full');
+          }
+        }
+      });
+    }
+    insertInlineContext(reply);
+    refreshFoldState(reply);
+  }
+
+  function refreshFoldState(reply) {
+    const meta = getMeta(reply);
+    const btn = reply.querySelector(':scope .v2x-fold-btn');
+    if (!btn || !meta.content) return;
+    const expanded = expandedReplies.has(reply);
+    const shouldFold = settings.foldLong && !expanded && (meta.content.scrollHeight > 275 || meta.text.length > 720);
+    const longButExpanded = settings.foldLong && expanded && (meta.content.scrollHeight > 255 || meta.text.length > 720);
+    meta.content.classList.toggle('v2x-folded-content', shouldFold);
+    btn.style.display = (shouldFold || longButExpanded) ? '' : 'none';
+    btn.textContent = expanded ? '收起' : '展开';
+  }
+
+  function toggleFold(reply) {
+    if (expandedReplies.has(reply)) expandedReplies.delete(reply);
+    else expandedReplies.add(reply);
+    refreshFoldState(reply);
+  }
+
+  function enhanceCode(content) {
+    content.querySelectorAll('pre').forEach(pre => {
+      if (pre.parentElement?.classList.contains('v2x-code-wrap')) return;
+      const wrap = el('div', { class: 'v2x-code-wrap' });
+      pre.replaceWith(wrap);
+      const btn = button('复制', async event => {
+        event.preventDefault();
+        const text = pre.innerText;
+        try { await navigator.clipboard.writeText(text); }
+        catch (_) {
+          const area = el('textarea', { style: 'position:fixed;left:-9999px' });
+          area.value = text;
+          document.body.append(area);
+          area.select();
+          document.execCommand('copy');
+          area.remove();
+        }
+        btn.textContent = '已复制';
+        setTimeout(() => { btn.textContent = '复制'; }, 1200);
+      }, 'v2x-code-copy');
+      wrap.append(pre, btn);
+    });
+  }
+
+  function linkifyMentions(content) {
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.parentElement?.closest('a, code, pre, .v2x-ref, button')) return NodeFilter.FILTER_REJECT;
+        return /(?:^|[^A-Za-z0-9_@])@[A-Za-z0-9][A-Za-z0-9_-]{0,31}/.test(node.nodeValue || '') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      },
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const text = node.nodeValue || '';
+      const re = /(^|[^A-Za-z0-9_@])@([A-Za-z0-9][A-Za-z0-9_-]{0,31})/g;
+      const frag = document.createDocumentFragment();
+      let last = 0, match;
+      while ((match = re.exec(text))) {
+        frag.append(document.createTextNode(text.slice(last, match.index) + match[1]));
+        const username = match[2];
+        frag.append(el('a', {
+          href: `/member/${encodeURIComponent(username)}`,
+          class: 'v2x-mention',
+          text: `@${username}`,
+          dataset: { username },
+        }));
+        last = match.index + match[0].length;
+      }
+      frag.append(document.createTextNode(text.slice(last)));
+      node.replaceWith(frag);
+    }
+
+    content.querySelectorAll('a[href*="/member/"]').forEach(a => {
+      const name = a.textContent.trim().replace(/^@/, '');
+      if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(name)) {
+        a.classList.add('v2x-mention');
+        a.dataset.username = name;
+      }
+    });
+  }
+
+  function linkifyReferences(content) {
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.parentElement?.closest('a, code, pre, .v2x-ref, button')) return NodeFilter.FILTER_REJECT;
+        return /回复\s*(?:#|第)?\s*\d{1,5}\s*(?:楼|层)?/.test(node.nodeValue || '') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      },
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const text = node.nodeValue || '';
+      const re = /回复\s*(?:#|第)?\s*(\d{1,5})\s*(?:楼|层)?/g;
+      const frag = document.createDocumentFragment();
+      let last = 0, match;
+      while ((match = re.exec(text))) {
+        frag.append(document.createTextNode(text.slice(last, match.index)));
+        frag.append(el('a', { href: `#reply${match[1]}`, class: 'v2x-ref', text: match[0], dataset: { floor: match[1] } }));
+        last = match.index + match[0].length;
+      }
+      frag.append(document.createTextNode(text.slice(last)));
+      node.replaceWith(frag);
+    }
+    content.querySelectorAll('a[href*="#reply"]').forEach(a => {
+      const floor = (a.getAttribute('href') || '').match(/#reply(\d+)/)?.[1];
+      if (floor) { a.classList.add('v2x-ref'); a.dataset.floor = floor; }
+    });
+  }
+
+  function getRelation(reply) {
+    const meta = getMeta(reply);
+    if (!meta.content) return null;
+    const text = meta.text;
+    const explicit = text.match(/(?:回复|引用)\s*(?:#|第)?\s*(\d{1,5})\s*(?:楼|层)?/)
+      || text.match(/(?:^|\s)#(\d{1,5})(?=\s|$|[，。,.：:])/)
+      || text.match(/(?:^|[\s，。,.：:])第?(\d{1,4})楼/);
+    if (explicit) {
+      const floor = Number(explicit[1]);
+      const target = findReplyByFloor(floor);
+      if (target && target !== reply) return { target, kind: 'floor', exact: true, floor };
+    }
+
+    const usernames = [];
+    meta.content.querySelectorAll('a.v2x-mention[data-username]').forEach(a => {
+      const name = a.dataset.username;
+      if (name && name !== meta.author && !usernames.includes(name)) usernames.push(name);
+    });
+    const all = getReplies();
+    const index = all.indexOf(reply);
+    if (index <= 0) return null;
+    for (const username of usernames.slice(0, 3)) {
+      for (let i = index - 1; i >= 0; i--) {
+        const candidate = all[i];
+        if (getMeta(candidate).author === username) {
+          return { target: candidate, kind: 'mention', exact: false, username, distance: index - i };
+        }
+      }
+    }
+    return null;
+  }
+
+  function insertInlineContext(reply) {
+    const meta = getMeta(reply);
+    if (!meta.content) return;
+    const old = reply.querySelector('.v2x-context');
+    if (old) old.remove();
+    if (!settings.inlineContext) return;
+    const rel = getRelation(reply);
+    if (!rel || !rel.target) return;
+    const tm = getMeta(rel.target);
+    const kindText = rel.exact
+      ? `回复 ${rel.floor || tm.floor} 楼 · ${tm.author}`
+      : `参考上下文：@${rel.username} 的这条相关回复`;
+    const excerpt = tm.text.replace(/\s+/g, ' ').slice(0, 190) || '（这条回复主要是图片或嵌入内容）';
+    const card = el('div', {
+      class: 'v2x-context', role: 'button', tabindex: '0',
+      dataset: { targetFloor: String(tm.floor), exact: String(!!rel.exact) },
+      title: rel.exact ? '点击定位到被引用的楼层' : '这是根据 @ 推测的相关上下文，点击可查看并核对',
+    }, [
+      el('div', { class: 'v2x-context-head' }, [
+        el('span', { class: 'v2x-context-kind', text: kindText }),
+        el('span', { class: 'v2x-context-floor', text: `原 ${tm.floor} 楼` }),
+        el('span', { class: 'v2x-context-action', text: '定位 →' }),
+      ]),
+      el('div', { class: 'v2x-context-excerpt', text: excerpt }),
+    ]);
+    card.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      jumpToReply(rel.target);
+    });
+    card.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.stopPropagation();
+        jumpToReply(rel.target);
+      }
+    });
+    meta.content.insertAdjacentElement('beforebegin', card);
+  }
+
+  function enhanceAll() {
+    getReplies().forEach(enhanceReply);
+    requestAnimationFrame(() => getReplies().forEach(refreshFoldState));
+    applyFilters();
+    if (conversationMode && replyBox) renderConversation();
+  }
+
+  function makeClone(reply) {
+    const clone = reply.cloneNode(true);
+    const meta = getMeta(reply);
+    clone.removeAttribute('id');
+    clone.classList.remove('v2x-flash');
+    clone.classList.add('v2x-clone');
+    clone.style.display = '';
+    clone.dataset.v2xClone = '1';
+    clone.dataset.v2xAuthor = meta.author;
+    clone.dataset.v2xFloor = String(meta.floor);
+    return clone;
+  }
+
+  function renderConversation() {
+    if (!conversationTree || !conversationMode || renderingTree) return;
+    renderingTree = true;
+    try {
+      const all = getReplies();
+      const indexOf = new Map(all.map((r, i) => [r, i]));
+      const parents = new Map();
+      for (const reply of all) {
+        const rel = getRelation(reply);
+        if (!rel?.target) continue;
+        const pIndex = indexOf.get(rel.target);
+        const rIndex = indexOf.get(reply);
+        if (pIndex === undefined || pIndex >= rIndex) continue;
+        // @ 关系只把较近回复归入同一对话，避免把旧楼层强行拉成一长串。
+        if (rel.kind === 'mention' && (rel.distance || 999) > 60) continue;
+        parents.set(reply, rel.target);
+      }
+
+      const roots = [];
+      const children = new Map();
+      for (const reply of all) {
+        const parent = parents.get(reply);
+        if (!parent) {
+          roots.push(reply);
+          continue;
+        }
+        let root = parent;
+        const seen = new Set([reply]);
+        while (parents.get(root) && !seen.has(root)) {
+          seen.add(root);
+          root = parents.get(root);
+        }
+        if (!children.has(root)) children.set(root, []);
+        children.get(root).push(reply);
+      }
+
+      conversationTree.replaceChildren();
+      let childCount = 0;
+      for (const childList of children.values()) childCount += childList.length;
+      const summary = el('div', { class: 'v2x-tree-summary', text: `对话视图：${roots.length} 个主条目 · ${childCount} 条归入对话 · 保留原楼层号。虚线上下文表示按 @ 推测的关系，可点击核对。` });
+      conversationTree.append(summary);
+
+      for (const root of roots) {
+        const group = el('div', { class: 'v2x-thread' });
+        group.append(makeClone(root));
+        const list = children.get(root) || [];
+        if (list.length) {
+          const childWrap = el('div', { class: 'v2x-children' });
+          const body = el('div', { class: 'v2x-thread-children' });
+          if (collapsedThreads.has(root)) body.classList.add('v2x-collapsed');
+          const toggle = button('', () => {
+            if (collapsedThreads.has(root)) collapsedThreads.delete(root);
+            else collapsedThreads.add(root);
+            body.classList.toggle('v2x-collapsed', collapsedThreads.has(root));
+            toggle.textContent = `${collapsedThreads.has(root) ? '▸ 展开' : '▾ 收起'} ${list.length} 条归入回复（原楼层顺序）`;
+          }, 'v2x-thread-toggle');
+          toggle.textContent = `${collapsedThreads.has(root) ? '▸ 展开' : '▾ 收起'} ${list.length} 条归入回复（原楼层顺序）`;
+          for (const child of list) body.append(makeClone(child));
+          childWrap.append(toggle, body);
+          group.append(childWrap);
+        }
+        conversationTree.append(group);
+      }
+      applyFilters();
+    } finally {
+      renderingTree = false;
+    }
+  }
+
+  function setConversationMode(enabled, save = true) {
+    conversationMode = !!enabled;
+    settings.viewMode = conversationMode ? 'conversation' : 'flat';
+    if (save) gmSet(SETTINGS_KEY, settings);
+    const toggle = toolbar?.querySelector('[data-v2x-conversation]');
+    if (toggle) toggle.classList.toggle('v2x-active', conversationMode);
+    replyBox?.classList.toggle('v2x-replybox-hidden', conversationMode);
+    if (conversationMode) {
+      if (!conversationTree) {
+        conversationTree = el('div', { class: 'v2x-conversation-tree', id: 'v2exerer-conversation' });
+        if (settingsPanel) settingsPanel.insertAdjacentElement('afterend', conversationTree);
+        else replyBox.insertAdjacentElement('beforebegin', conversationTree);
+      }
+      conversationTree.style.display = '';
+      renderConversation();
+    } else {
+      if (conversationTree) conversationTree.style.display = 'none';
+      applyFilters();
+    }
+  }
+
+  function applyFilters() {
+    const all = getReplies();
+    let shown = 0;
+    const op = getOPName();
+    for (const reply of all) {
+      const meta = getMeta(reply);
+      const visible = (!onlyOP || meta.author === op) && (!selectedUsers.size || selectedUsers.has(meta.author));
+      reply.style.display = visible ? '' : 'none';
+      if (visible) shown++;
+    }
+    if (conversationTree) {
+      conversationTree.querySelectorAll('.v2x-clone').forEach(clone => {
+        const author = clone.dataset.v2xAuthor || '';
+        const visible = (!onlyOP || author === op) && (!selectedUsers.size || selectedUsers.has(author));
+        clone.style.display = visible ? '' : 'none';
+      });
+    }
+    const count = toolbar?.querySelector('[data-v2x-count]');
+    if (count) count.textContent = shown === all.length ? `${all.length} 条` : `显示 ${shown}/${all.length}`;
+    toolbar?.querySelector('[data-v2x-only-op]')?.classList.toggle('v2x-active', onlyOP);
+  }
+
+  function rebuildUserPanel() {
+    if (!userPanel) return;
+    const list = userPanel.querySelector('.v2x-user-list');
+    if (!list) return;
+    const authors = [...new Set(getReplies().map(r => getMeta(r).author))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    list.replaceChildren();
+    for (const author of authors) {
+      const input = el('input', { type: 'checkbox', value: author });
+      input.checked = selectedUsers.has(author);
+      input.addEventListener('change', () => {
+        if (input.checked) selectedUsers.add(author);
+        else selectedUsers.delete(author);
+        applyFilters();
+      });
+      list.append(el('label', { class: 'v2x-check' }, [input, el('span', { text: author })]));
+    }
+  }
+
+  function buildToolbar() {
+    if (toolbar || !replyBox) return;
+    const bar = el('div', { class: 'v2x-toolbar', id: 'v2exerer-toolbar' });
+    const convBtn = button('对话视图', () => setConversationMode(!conversationMode));
+    convBtn.dataset.v2xConversation = '1';
+    convBtn.title = '按回复关系分组；也可切回原始楼层顺序';
+    const opBtn = button('只看楼主', () => { onlyOP = !onlyOP; applyFilters(); });
+    opBtn.dataset.v2xOnlyOp = '1';
+
+    const densityBtns = ['compact', 'comfortable'].map(density => {
+      const b = button(density === 'compact' ? '紧凑' : '舒适', () => setDensity(density), 'v2x-density-btn');
+      b.dataset.density = density;
+      return b;
+    });
+
+    const usersBtn = button('按用户筛选', () => {
+      settingsPanel.style.display = 'none';
+      userPanel.style.display = userPanel.style.display === 'none' ? '' : 'none';
+      if (userPanel.style.display !== 'none') rebuildUserPanel();
+    });
+    const settingsBtn = button('设置', () => {
+      userPanel.style.display = 'none';
+      settingsPanel.style.display = settingsPanel.style.display === 'none' ? '' : 'none';
+    });
+    const resumeBtn = button(resumeFloor > 1 ? `继续上次 ${resumeFloor} 楼` : '回到顶部', () => {
+      if (resumeFloor > 1 && findReplyByFloor(resumeFloor)) jumpToReply(findReplyByFloor(resumeFloor));
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    const backBtn = button('返回位置', () => {
+      const prev = positionHistory.pop();
+      if (prev) {
+        const target = prev.floor ? findReplyByFloor(prev.floor) : null;
+        if (target) jumpToReply(target, false);
+        else window.scrollTo({ top: prev.scrollY, behavior: 'smooth' });
+      }
+      backBtn.disabled = positionHistory.length === 0;
+    });
+    backBtn.disabled = true;
+    backBtn.dataset.v2xBack = '1';
+
+    const loadBtn = button('加载全部回复', () => {
+      if (loadingAll) loadAbort?.abort();
+      else loadAll();
+    }, 'v2x-btn');
+    loadBtn.dataset.v2xLoad = '1';
+    const status = el('span', { id: 'v2x-status', text: '' });
+    const count = el('span', { class: 'v2x-count', 'data-v2x-count': '1' });
+
+    bar.append(
+      el('span', { class: 'v2x-brand', text: 'v2exerer' }),
+      convBtn,
+      ...densityBtns,
+      el('span', { class: 'v2x-sep' }),
+      opBtn,
+      usersBtn,
+      settingsBtn,
+      el('span', { class: 'v2x-sep' }),
+      resumeBtn,
+      backBtn,
+      el('span', { class: 'v2x-spacer' }),
+      count,
+      status,
+      loadBtn,
+    );
+
+    userPanel = el('div', { class: 'v2x-popover', style: 'display:none' }, [
+      el('div', { class: 'v2x-panel-actions' }, [
+        el('strong', { text: '按回复用户筛选（多选）' }),
+        button('全选', () => {
+          selectedUsers = new Set(getReplies().map(r => getMeta(r).author));
+          rebuildUserPanel();
+          applyFilters();
+        }),
+        button('清空选择', () => { selectedUsers.clear(); rebuildUserPanel(); applyFilters(); }),
+        el('span', { class: 'v2x-note', text: '清空选择即显示全部用户；筛选不会改变原始楼层号。' }),
+      ]),
+      el('div', { class: 'v2x-user-list' }),
+    ]);
+
+    settingsPanel = el('div', { class: 'v2x-popover', style: 'display:none' });
+    const options = [
+      ['inlineContext', '直接显示内嵌回复上下文（推荐）'],
+      ['foldLong', '折叠长回复（约 15 行以上）'],
+      ['hoverPreview', '@ 用户与楼层的悬浮预览'],
+      ['savePosition', '自动保存阅读位置与新回复标记'],
+    ];
+    const wrap = el('div', { class: 'v2x-panel-actions' });
+    for (const [key, label] of options) {
+      const input = el('input', { type: 'checkbox' });
+      input.checked = !!settings[key];
+      input.addEventListener('change', () => {
+        settings[key] = input.checked;
+        gmSet(SETTINGS_KEY, settings);
+        if (key === 'foldLong') {
+          getReplies().forEach(reply => expandedReplies.delete(reply));
+          getReplies().forEach(refreshFoldState);
+        }
+        if (key === 'hoverPreview' && !input.checked) hidePreview();
+        if (key === 'inlineContext') {
+          getReplies().forEach(insertInlineContext);
+          if (conversationMode) renderConversation();
+        }
+      });
+      wrap.append(el('label', { class: 'v2x-check' }, [input, el('span', { text: label })]));
+    }
+    settingsPanel.append(wrap, el('div', { class: 'v2x-note', text: '“加载全部”按页顺序请求，约每页间隔 0.5 秒，可随时取消。图片点击可展开原尺寸（部分外链需 Shift 点击）。' }));
+
+    replyBox.insertAdjacentElement('beforebegin', bar);
+    bar.insertAdjacentElement('afterend', userPanel);
+    userPanel.insertAdjacentElement('afterend', settingsPanel);
+    toolbar = bar;
+    setDensity(settings.density, false);
+    updateLoadButton();
+    rebuildUserPanel();
+  }
+
+  function setDensity(density, save = true) {
+    settings.density = density === 'comfortable' ? 'comfortable' : 'compact';
+    document.documentElement.classList.toggle('v2x-density-compact', settings.density === 'compact');
+    document.documentElement.classList.toggle('v2x-density-comfortable', settings.density === 'comfortable');
+    toolbar?.querySelectorAll('.v2x-density-btn').forEach(b => b.classList.toggle('v2x-active', b.dataset.density === settings.density));
+    if (save) gmSet(SETTINGS_KEY, settings);
+  }
+
+  function jumpToReply(reply, push = true) {
+    if (!reply) return;
+    if (reply.style.display === 'none') {
+      onlyOP = false;
+      selectedUsers.clear();
+      applyFilters();
+      rebuildUserPanel();
+    }
+    const floor = getMeta(reply).floor;
+    let visual = reply;
+    if (conversationMode && conversationTree) {
+      const clone = Array.from(conversationTree.querySelectorAll('.v2x-clone')).find(c => Number(c.dataset.v2xFloor) === floor);
+      if (clone) visual = clone;
+    }
+    if (push) {
+      const pool = conversationMode && conversationTree
+        ? Array.from(conversationTree.querySelectorAll('.v2x-clone')).filter(r => r.style.display !== 'none')
+        : getReplies().filter(r => r.style.display !== 'none');
+      const current = pool.find(r => r.getBoundingClientRect().bottom > 120) || visual;
+      const currentFloor = conversationMode && visual.classList.contains('v2x-clone') ? Number(current.dataset.v2xFloor) : getMeta(current).floor;
+      positionHistory.push({ floor: currentFloor, scrollY: window.scrollY });
+      if (positionHistory.length > 30) positionHistory.shift();
+      const back = toolbar?.querySelector('[data-v2x-back]');
+      if (back) back.disabled = false;
+    }
+    visual.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    visual.classList.remove('v2x-flash');
+    void visual.offsetWidth;
+    visual.classList.add('v2x-flash');
+  }
+
+  async function jumpToFloorOrLoad(floor) {
+    let target = findReplyByFloor(floor);
+    if (!target && pageInfo().maxPage > loadedPages.size) {
+      await loadAll(floor);
+      target = findReplyByFloor(floor);
+    }
+    if (target) jumpToReply(target);
+    else {
+      const status = toolbar?.querySelector('#v2x-status');
+      if (status) {
+        status.textContent = `未找到 ${floor} 楼`;
+        setTimeout(() => { status.textContent = ''; }, 3000);
+      }
+    }
+  }
+
+  function pageInfo() {
+    const nums = new Set([1]);
+    document.querySelectorAll('.pagination a[href], a.page_normal[href], a.page_current[href], a[href*="?p="]').forEach(a => {
+      try {
+        const u = new URL(a.getAttribute('href'), location.origin);
+        const p = Number(u.searchParams.get('p'));
+        if (Number.isInteger(p) && p > 0 && p < 100000) nums.add(p);
+      } catch (_) {}
+    });
+    const current = Number(new URL(location.href).searchParams.get('p')) || 1;
+    nums.add(current);
+    loadedPages.add(current);
+    return { current, maxPage: Math.max(...nums) };
+  }
+
+  function updateLoadButton() {
+    const btn = toolbar?.querySelector('[data-v2x-load]');
+    if (!btn || loadingAll) return;
+    const info = pageInfo();
+    if (info.maxPage <= 1 || loadedPages.size >= info.maxPage) {
+      btn.textContent = '已加载全部';
+      btn.disabled = true;
+    } else {
+      btn.textContent = `加载全部（已载 ${loadedPages.size}/${info.maxPage} 页）`;
+      btn.disabled = false;
+    }
+  }
+
+  function parseFetchedReplies(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return Array.from(doc.querySelectorAll('.cell')).filter(c => c.querySelector('.reply_content'));
+  }
+
+  async function loadAll(locateAfterFloor = 0) {
+    if (loadingAll) return;
+    const info = pageInfo();
+    if (locateAfterFloor && findReplyByFloor(locateAfterFloor)) {
+      jumpToReply(findReplyByFloor(locateAfterFloor));
+      return;
+    }
+    if (loadedPages.size >= info.maxPage || info.maxPage <= 1) {
+      updateLoadButton();
+      if (locateAfterFloor) jumpToFloorOrLoad(locateAfterFloor);
+      return;
+    }
+    if (info.current !== 1) {
+      try {
+        sessionStorage.setItem('v2exerer:autoLoad', '1');
+        if (locateAfterFloor) sessionStorage.setItem('v2exerer:locateFloor', String(locateAfterFloor));
+      } catch (_) {}
+      const u = new URL(location.href);
+      u.searchParams.set('p', '1');
+      u.hash = '';
+      location.href = u.href;
+      return;
+    }
+
+    loadingAll = true;
+    loadAbort = new AbortController();
+    const btn = toolbar.querySelector('[data-v2x-load]');
+    btn.textContent = '取消加载';
+    btn.disabled = false;
+    const status = toolbar.querySelector('#v2x-status');
+    let lastNode = getReplies().slice(-1)[0] || null;
+
+    try {
+      const pages = [];
+      for (let p = 2; p <= info.maxPage; p++) if (!loadedPages.has(p)) pages.push(p);
+      for (let i = 0; i < pages.length; i++) {
+        const p = pages[i];
+        status.textContent = `正在加载 ${p}/${info.maxPage} 页…`;
+        const u = new URL(location.href);
+        u.searchParams.set('p', String(p));
+        u.hash = '';
+        const response = await fetch(u.href, { credentials: 'same-origin', signal: loadAbort.signal });
+        if (!response.ok) throw new Error(`第 ${p} 页请求失败（HTTP ${response.status}）`);
+        const html = await response.text();
+        const fetched = parseFetchedReplies(html);
+        const parent = lastNode ? lastNode.parentElement : replyBox;
+        if (!fetched.length) throw new Error(`第 ${p} 页未识别到回复，已停止`);
+        const pageMarker = el('div', { class: 'v2x-page-marker', text: `第 ${p} 页（已合并）` });
+        parent.insertBefore(pageMarker, lastNode ? lastNode.nextSibling : null);
+        let cursor = pageMarker;
+        for (const old of fetched) {
+          const node = document.importNode(old, true);
+          parent.insertBefore(node, cursor.nextSibling);
+          cursor = node;
+          lastNode = node;
+        }
+        loadedPages.add(p);
+        metaCachePrune();
+        enhanceAll();
+        rebuildUserPanel();
+        updateLoadButton();
+        if (i < pages.length - 1) await new Promise(resolve => setTimeout(resolve, 520));
+      }
+      status.textContent = '全部回复已合并';
+      if (locateAfterFloor) {
+        const target = findReplyByFloor(locateAfterFloor);
+        if (target) jumpToReply(target);
+      }
+    } catch (err) {
+      status.textContent = err?.name === 'AbortError' ? '已取消加载，已加载部分保留' : String(err?.message || err);
+      console.warn('[v2exerer] 加载全部回复中断:', err);
+    } finally {
+      loadingAll = false;
+      loadAbort = null;
+      btn.textContent = '加载全部回复';
+      updateLoadButton();
+      setTimeout(() => { if (!loadingAll) status.textContent = ''; }, 6000);
+    }
+  }
+
+  function metaCachePrune() {
+    // WeakMap 不需要清理；新节点会按需计算元数据。
+  }
+
+  function insertNewMarker() {
+    if (!settings.savePosition || !initialReadId) return;
+    const candidates = getReplies().filter(r => getMeta(r).id > initialReadId);
+    if (!candidates.length) return;
+    newMarker = el('div', { class: 'v2x-new-marker', text: `以下为本页新增回复（本页共 ${candidates.length} 条） · 上次已读位置之后` });
+    candidates[0].insertAdjacentElement('beforebegin', newMarker);
+  }
+
+  function setupPositionTracking() {
+    if (!settings.savePosition) return;
+    let timer = null;
+    const save = () => {
+      if (!settings.savePosition) return;
+      const pool = conversationMode && conversationTree
+        ? Array.from(conversationTree.querySelectorAll('.v2x-clone')).filter(r => r.style.display !== 'none')
+        : getReplies().filter(r => r.style.display !== 'none');
+      let anchor = pool[0];
+      let maxRead = initialReadId || initialState.maxReadId || 0;
+      for (const r of pool) {
+        const rect = r.getBoundingClientRect();
+        if (rect.top <= 150) anchor = r;
+        if (!conversationMode && rect.bottom < window.innerHeight - 30) maxRead = Math.max(maxRead, getMeta(r).id || 0);
+      }
+      const floor = anchor ? (conversationMode ? Number(anchor.dataset.v2xFloor) : getMeta(anchor).floor) : 1;
+      if (conversationMode) {
+        for (const original of getReplies()) {
+          if (getMeta(original).floor <= floor) maxRead = Math.max(maxRead, getMeta(original).id || 0);
+        }
+      }
+      const next = {
+        maxReadId: Math.max(maxRead, initialState.maxReadId || 0),
+        lastFloor: floor || initialState.lastFloor || 1,
+        updatedAt: Date.now(),
+      };
+      initialState = { ...initialState, ...next };
+      gmSet(STATE_PREFIX + topicId, initialState);
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(save, 900);
+    };
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('pagehide', save);
+    setTimeout(schedule, 1200);
+  }
+
+  function ensurePreview() {
+    if (preview) return preview;
+    preview = el('div', { id: 'v2x-preview', hidden: 'hidden' });
+    preview.addEventListener('mouseenter', () => clearTimeout(hidePreviewTimer));
+    preview.addEventListener('mouseleave', scheduleHidePreview);
+    document.body.append(preview);
+    return preview;
+  }
+
+  function scheduleHidePreview() {
+    clearTimeout(hidePreviewTimer);
+    hidePreviewTimer = setTimeout(hidePreview, 220);
+  }
+
+  function hidePreview() {
+    clearTimeout(previewTimer);
+    clearTimeout(hidePreviewTimer);
+    if (preview) preview.hidden = true;
+    activePreviewAnchor = null;
+  }
+
+  function previewData(anchor) {
+    const fromReply = anchor.closest('.cell');
+    const username = anchor.dataset.username;
+    if (username) {
+      const target = findRelatedByUser(username, fromReply);
+      return {
+        target,
+        label: target ? '相关回复（同作者最近一条，非精确引用关系）' : '本页暂未找到该用户的回复',
+        profile: `/member/${encodeURIComponent(username)}`,
+      };
+    }
+    const floor = Number(anchor.dataset.floor || (anchor.getAttribute('href') || '').match(/#reply(\d+)/)?.[1] || 0);
+    if (floor) return { target: findReplyByFloor(floor), floor, label: targetLabel(floor) };
+    return null;
+  }
+
+  function targetLabel(floor) {
+    return `第 ${floor} 楼`;
+  }
+
+  function showPreview(anchor) {
+    if (!settings.hoverPreview || !anchor.isConnected) return;
+    const data = previewData(anchor);
+    if (!data) return;
+    activePreviewAnchor = anchor;
+    const box = ensurePreview();
+    box.replaceChildren();
+    const head = el('div', { class: 'v2x-preview-head' });
+    const actions = el('div', { class: 'v2x-preview-actions' });
+    if (data.target) {
+      const m = getMeta(data.target);
+      head.append(
+        el('strong', { text: m.author }),
+        el('span', { class: 'v2x-preview-meta', text: `${m.floor ? m.floor + ' 楼' : ''} ${m.ago}` }),
+      );
+      box.append(head, el('div', { class: 'v2x-preview-meta', text: data.label }));
+      const excerpt = m.text.length > 650 ? m.text.slice(0, 650) + '…' : m.text;
+      box.append(el('div', { class: 'v2x-preview-body', text: excerpt }));
+      actions.append(button('定位并高亮', () => { jumpToReply(data.target); hidePreview(); }));
+      actions.append(button(data.target ? '展开这条' : '展开', event => {
+        event.preventDefault();
+        expandedReplies.add(data.target);
+        refreshFoldState(data.target);
+      }));
+    } else {
+      head.append(el('strong', { text: data.profile ? '用户回复预览' : targetLabel(data.floor || 0) }));
+      box.append(head, el('div', { class: 'v2x-preview-body', text: data.label }));
+      if (data.floor) actions.append(button('加载全部后定位', async () => {
+        hidePreview();
+        await loadAll(data.floor);
+      }));
+    }
+    if (data.profile) {
+      const profile = el('a', { href: data.profile, text: '打开用户主页 ↗', style: 'margin-left:4px' });
+      profile.className = 'v2x-btn';
+      actions.append(profile);
+    }
+    box.append(actions);
+    box.hidden = false;
+
+    const rect = anchor.getBoundingClientRect();
+    const boxRect = box.getBoundingClientRect();
+    let left = Math.min(Math.max(12, rect.left), window.innerWidth - boxRect.width - 12);
+    let top = rect.bottom + 8;
+    if (top + boxRect.height > window.innerHeight - 10) top = Math.max(10, rect.top - boxRect.height - 8);
+    box.style.left = `${left}px`;
+    box.style.top = `${top}px`;
+  }
+
+  function setupEvents() {
+    document.addEventListener('pointerover', event => {
+      const anchor = event.target.closest('a.v2x-mention, a.v2x-ref');
+      if (!anchor || !anchor.closest('.reply_content')) return;
+      clearTimeout(hidePreviewTimer);
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => showPreview(anchor), 170);
+    });
+    document.addEventListener('pointerout', event => {
+      const anchor = event.target.closest('a.v2x-mention, a.v2x-ref');
+      if (!anchor) return;
+      if (event.relatedTarget && (preview?.contains(event.relatedTarget) || anchor.contains(event.relatedTarget))) return;
+      clearTimeout(previewTimer);
+      scheduleHidePreview();
+    });
+    document.addEventListener('click', event => {
+      const contextCard = event.target.closest('.v2x-context');
+      if (contextCard) {
+        event.preventDefault();
+        const floor = Number(contextCard.dataset.targetFloor);
+        const target = findReplyByFloor(floor);
+        if (target) jumpToReply(target);
+        return;
+      }
+      const foldBtn = event.target.closest('.v2x-clone .v2x-fold-btn');
+      if (foldBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        const clone = foldBtn.closest('.v2x-clone');
+        const content = clone?.querySelector('.reply_content');
+        if (content) {
+          const folded = content.classList.toggle('v2x-folded-content');
+          foldBtn.textContent = folded ? '展开' : '收起';
+        }
+        return;
+      }
+      const copyBtn = event.target.closest('.v2x-clone .v2x-code-copy');
+      if (copyBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        const pre = copyBtn.parentElement?.querySelector('pre');
+        if (pre) {
+          navigator.clipboard?.writeText(pre.innerText).then(() => {
+            copyBtn.textContent = '已复制';
+            setTimeout(() => { copyBtn.textContent = '复制'; }, 1200);
+          }).catch(() => {});
+        }
+        return;
+      }
+      const ref = event.target.closest('a.v2x-ref');
+      if (ref && ref.closest('.reply_content')) {
+        event.preventDefault();
+        hidePreview();
+        jumpToFloorOrLoad(Number(ref.dataset.floor));
+      }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') hidePreview();
+    });
+    window.addEventListener('scroll', () => {
+      if (preview && !preview.hidden) scheduleHidePreview();
+    }, { passive: true });
+
+    const observer = new MutationObserver(mutations => {
+      let foundNewReply = false;
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches?.('.cell') && node.querySelector('.reply_content')) foundNewReply = true;
+          else if (node.querySelector?.('.cell .reply_content')) foundNewReply = true;
+        }
+      }
+      if (foundNewReply && !loadingAll) enhanceAll();
+    });
+    if (replyBox) observer.observe(replyBox, { childList: true, subtree: true });
+  }
+
+  async function init() {
+    GM_addStyle(css);
+    const initialReplies = getReplies();
+    if (!initialReplies.length) return;
+    replyBox = findReplyBox();
+    settings = { ...defaults, ...(await gmGet(SETTINGS_KEY, {})) };
+    setupThemeTracking();
+    initialState = await gmGet(STATE_PREFIX + topicId, {});
+    initialReadId = Number(initialState.maxReadId) || 0;
+    resumeFloor = Number(initialState.lastFloor) || 0;
+    pageInfo();
+    enhanceAll();
+    buildToolbar();
+    setConversationMode(settings.viewMode === 'conversation', false);
+    insertNewMarker();
+    setupPositionTracking();
+    setupEvents();
+
+    try {
+      if (sessionStorage.getItem('v2exerer:autoLoad') === '1') {
+        sessionStorage.removeItem('v2exerer:autoLoad');
+        const floor = Number(sessionStorage.getItem('v2exerer:locateFloor')) || 0;
+        sessionStorage.removeItem('v2exerer:locateFloor');
+        setTimeout(() => loadAll(floor), 600);
+      }
+    } catch (_) {}
+
+    console.info('[v2exerer] 已启用，共识别', getReplies().length, '条回复');
+  }
+
+  init().catch(err => console.error('[v2exerer] 初始化失败:', err));
+})();
