@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.5.1
+// @version      0.5.2
 // @description  V2EX 跟帖阅读增强：紧凑排版、折叠与筛选、引用预览、新回复位置、按需加载全部回复
 // @author       local
 // @license      MIT
@@ -437,8 +437,8 @@
       border-radius: 1px; opacity: .78; pointer-events: none;
     }
     .v2x-tree-entry-bar {
-      display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
-      margin: 0 0 3px 4px; font-size: 11px;
+      display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+      margin: 0 0 2px 2px; font-size: 11px; line-height: 1.5;
       color: var(--v2x-fg); opacity: .86;
     }
     .v2x-tree-rel-tag {
@@ -450,12 +450,15 @@
     .v2x-tree-rel-tag.v2x-mention-tag { border-left: 2px dashed rgba(190, 205, 220, .8); }
     .v2x-tree-path { opacity: .8; }
     .v2x-tree-collapse-btn { padding: 1px 6px; font-size: 11px; }
-    .v2x-tree-card-wrap { margin-bottom: 7px; }
+    .v2x-tree-card-wrap { margin-bottom: 4px; }
     .v2x-tree-card-wrap .cell {
       border: 1px solid var(--v2x-border);
       border-left: 3px solid var(--v2x-node-color, #79b9ee) !important;
       border-radius: 5px; overflow: hidden;
     }
+    #v2exerer-strict-tree .v2x-reply > table td { padding-top: 6px !important; padding-bottom: 6px !important; }
+    #v2exerer-strict-tree .v2x-reply .avatar { width: 30px !important; height: 30px !important; }
+    #v2exerer-strict-tree .v2x-reply .reply_content { margin-top: 3px; line-height: 1.55; }
   `;
 
   function el(tag, props = {}, children = []) {
@@ -1255,7 +1258,7 @@
 
     const summary = el('div', { class: 'v2x-st-summary' }, [
       el('strong', { text: '楼中楼（只按明确规则）' }),
-      el('span', { text: `${parents.size} 条挂入父回复 · ${all.length - parents.size} 条顶层 · 彩色竖线对应各层缩进，层级不限、缩进最多 3 层` }),
+      el('span', { text: `${parents.size} 条挂入父回复 · ${all.length - parents.size} 条顶层 · 彩色竖线对应各层缩进，层级不限、缩进最多 6 层` }),
     ]);
     const expandAllBtn = button('全部展开', () => {
       collapsedStrictNodes = new WeakSet();
@@ -1281,12 +1284,12 @@
       entry.dataset.v2xAuthor = meta.author;
       entry.dataset.v2xDepth = String(depth);
       entry.dataset.v2xAncestors = JSON.stringify(ancestorKeys);
-      const visualDepth = Math.min(depth, 3);
+      const visualDepth = Math.min(depth, 6);
       entry.style.marginLeft = '0';
-      entry.style.paddingLeft = `${visualDepth * 28}px`;
+      entry.style.paddingLeft = `${visualDepth * 24}px`;
       for (let level = 0; level < visualDepth; level++) {
         const line = el('span', { class: 'v2x-guide-line' });
-        line.style.left = `${level * 28 + 8}px`;
+        line.style.left = `${level * 24 + 7}px`;
         line.style.backgroundColor = TREE_LEVEL_COLORS[level % TREE_LEVEL_COLORS.length];
         entry.append(line);
       }
@@ -1298,7 +1301,7 @@
           class: `v2x-tree-rel-tag ${rel.kind === 'floor' ? 'v2x-floor-tag' : 'v2x-mention-tag'}`,
           text: rel.kind === 'floor' ? `指定回复原 ${rel.floor} 楼` : `@${rel.username} · 接其原 ${rel.floor} 楼回复`,
         }));
-        if (depth > 3) {
+        if (depth > 6) {
           const pathFloors = [...ancestorFloors, rel.floor].slice(-4);
           bar.append(el('span', { class: 'v2x-tree-path', text: `路径：${pathFloors.join(' › ')}` }));
         }
