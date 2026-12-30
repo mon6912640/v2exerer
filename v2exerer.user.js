@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.7.1
+// @version      0.7.2
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
@@ -1579,12 +1579,18 @@
     return group;
   }
 
+  function getNativeThankArea(orig) {
+    if (!orig) return null;
+    const rid = getMeta(orig).id || String(orig.id || '').replace(/^r_/, '');
+    return (rid ? orig.querySelector(`#thank_area_${rid}`) : null) || orig.querySelector('[id^="thank_area_"]') || orig.querySelector('.thank_area');
+  }
+
   function syncCardActionGroup(reply, groupEl = null) {
     const group = groupEl || reply.querySelector(':scope > .v2x-card-actions');
     if (!group) return;
     const floor = getMeta(reply).floor || Number(reply.dataset.v2xFloor);
     const orig = findReplyByFloor(floor) || reply;
-    const area = orig.querySelector('.thank_area');
+    const area = getNativeThankArea(orig);
     const nativeHide = area ? (area.querySelector('a[onclick*="ignoreReply"]') || Array.from(area.querySelectorAll('a')).find(a => a.textContent.includes('隐藏'))) : null;
     const nativeThank = area ? area.querySelector('a[onclick*="thankReply"]') : null;
     const hideBtn = group.querySelector('.v2x-hide-btn');
@@ -1597,20 +1603,37 @@
     if (heartBtn) {
       const author = getMeta(orig).author || getMeta(reply).author;
       const isOwn = !!author && author === getCurrentUsername();
+      const thanked = !!area && (area.classList.contains('thanked') || area.textContent.includes('感谢已发送'));
       if (isOwn) {
         heartBtn.disabled = true;
         heartBtn.classList.remove('v2x-thanked');
         heartBtn.title = '自己的回复无需感谢';
-      } else if (nativeThank) {
+      } else if (thanked || !nativeThank) {
+        heartBtn.disabled = true;
+        heartBtn.classList.add('v2x-thanked');
+        heartBtn.title = thanked ? '感谢已发送' : '已感谢过';
+      } else {
         heartBtn.disabled = false;
         heartBtn.classList.remove('v2x-thanked');
         heartBtn.title = '感谢回复者（原生 10 铜币确认）';
-      } else {
-        heartBtn.disabled = true;
-        heartBtn.classList.add('v2x-thanked');
-        heartBtn.title = '已感谢过';
       }
     }
+  }
+
+  const thankObservers = new Map();
+  function watchNativeThankArea(floor, area) {
+    if (!area || thankObservers.has(floor)) return;
+    let scheduled = false;
+    const obs = new MutationObserver(() => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        syncAllCardGroups(floor);
+      });
+    });
+    obs.observe(area, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+    thankObservers.set(floor, obs);
   }
 
   function proxyNativeThankOrHide(btn, kind) {
@@ -1618,8 +1641,9 @@
     if (!card) return;
     const floor = getMeta(card).floor || Number(card.dataset.v2xFloor);
     const orig = findReplyByFloor(floor) || card;
-    const area = orig.querySelector('.thank_area');
+    const area = getNativeThankArea(orig);
     if (!area) return;
+    watchNativeThankArea(floor, area);
     const nativeBtn = kind === 'thank'
       ? area.querySelector('a[onclick*="thankReply"]')
       : (area.querySelector('a[onclick*="ignoreReply"]') || Array.from(area.querySelectorAll('a')).find(a => a.textContent.includes('隐藏')));
@@ -1628,14 +1652,22 @@
     nativeBtn.removeAttribute('href');
     try { nativeBtn.click(); } finally { if (oldHref !== null) nativeBtn.setAttribute('href', oldHref); }
     if (kind === 'thank') {
-      setTimeout(() => syncAllCardGroups(floor), 1200);
-      setTimeout(() => syncAllCardGroups(floor), 3000);
+      syncAllCardGroups(floor);
+      for (const ms of [300, 800, 1500, 3000, 5000, 8000]) {
+        setTimeout(() => {
+          const curArea = getNativeThankArea(orig);
+          if (curArea) watchNativeThankArea(floor, curArea);
+          syncAllCardGroups(floor);
+        }, ms);
+      }
     } else {
-      setTimeout(() => {
-        const hiddenNow = !orig.isConnected || orig.style.display === 'none' || orig.offsetParent === null;
-        if (hiddenNow && strictTreeMode) { renderStrictTree(); applyFilters(); }
-        else syncAllCardGroups(floor);
-      }, 500);
+      for (const ms of [200, 800, 2000]) {
+        setTimeout(() => {
+          const hiddenNow = !orig.isConnected || orig.style.display === 'none' || orig.offsetParent === null;
+          if (hiddenNow && strictTreeMode) { renderStrictTree(); applyFilters(); }
+          else syncAllCardGroups(floor);
+        }, ms);
+      }
     }
   }
 
