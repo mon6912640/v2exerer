@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.6.0
+// @version      0.6.1
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
@@ -455,6 +455,8 @@
     }
     .v2x-tree-rel-tag.v2x-floor-tag { border-left: 2px solid #79b9ee; }
     .v2x-tree-rel-tag.v2x-mention-tag { border-left: 2px dashed rgba(190, 205, 220, .8); }
+    .v2x-tree-rel-tag.v2x-rel-jump { cursor: pointer; }
+    .v2x-tree-rel-tag.v2x-rel-jump:hover { background: rgba(121, 185, 238, .28); }
     .v2x-tree-path { opacity: .8; }
     .v2x-tree-collapse-btn { padding: 1px 6px; font-size: 11px; }
     .v2x-tree-card-wrap { margin-bottom: 4px; }
@@ -1467,9 +1469,15 @@
       const bar = el('div', { class: 'v2x-tree-entry-bar' });
       const rel = relations.get(reply);
       if (rel) {
+        const goParentFloor = () => { jumpToFloorOrLoad(rel.floor); };
         bar.append(el('span', {
-          class: `v2x-tree-rel-tag ${rel.kind === 'floor' ? 'v2x-floor-tag' : 'v2x-mention-tag'}`,
+          class: `v2x-tree-rel-tag v2x-rel-jump ${rel.kind === 'floor' ? 'v2x-floor-tag' : 'v2x-mention-tag'}`,
           text: rel.kind === 'floor' ? `指定回复原 ${rel.floor} 楼` : `@${rel.username} · 接其原 ${rel.floor} 楼回复`,
+          role: 'button',
+          tabindex: '0',
+          title: `点击跳到原 ${rel.floor} 楼（可用工具栏“返回位置”跳回）`,
+          onclick: goParentFloor,
+          onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goParentFloor(); } },
         }));
         if (depth > 6) {
           const pathFloors = [...ancestorFloors, rel.floor].slice(-4);
