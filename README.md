@@ -1,3 +1,5 @@
+<img src="icon.png" alt="v2exerer icon" width="96">
+
 # v2exerer
 
 一个面向 V2EX 主题页与提醒页的浏览器油猴脚本，重点解决原生跟帖**层级关系难看、引用查找费劲、长帖翻阅累**的问题。
