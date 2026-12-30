@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.7.5
+// @version      0.7.6
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
@@ -1592,20 +1592,73 @@
     return orig.querySelector('.thank_area') || orig.querySelector('[id^="thank_area_"]');
   }
 
+  // 官方 thankReply 会把 thank_area 的 innerHTML 整体换成“感谢已发送”，
+  // 抹掉里面的“隐藏”链接；刷新后服务端对已感谢回复也只输出“感谢已发送”。
+  // 因此这里缓存原生 onclick，并在缺失时按原生格式重建 ignoreReply 调用。
+  const hideOnclickCache = new WeakMap();
+
+  function findNativeHideLink(area) {
+    if (!area) return null;
+    return area.querySelector('a[onclick*="ignoreReply"]')
+      || Array.from(area.querySelectorAll('a')).find(a => !a.getAttribute('onclick')?.includes('thankReply') && a.textContent.includes('隐藏'))
+      || null;
+  }
+
+  function getHideOnclick(orig, area = null) {
+    const curArea = area || getNativeThankArea(orig);
+    const nativeLink = findNativeHideLink(curArea);
+    if (nativeLink) {
+      const code = nativeLink.getAttribute('onclick') || '';
+      if (code.includes('ignoreReply')) {
+        hideOnclickCache.set(orig, code);
+        return code;
+      }
+    }
+    if (orig && hideOnclickCache.has(orig)) return hideOnclickCache.get(orig);
+    if (!orig) return '';
+    const m = String(orig.id || '').match(/r_(\d+)/) || String(orig.id || '').match(/(\d{5,})/);
+    const replyId = m ? Number(m[1]) : (getMeta(orig).id || 0);
+    const token = document.querySelector('input[name="once"]')?.value || '';
+    if (!replyId || !token) return '';
+    const author = String(getMeta(orig).author || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    return `if (confirm('确认要不再显示来自 @${author} 的这条回复？')) { ignoreReply(${replyId}, '${token}'); }`;
+  }
+
+  function runNativeHide(orig) {
+    const area = getNativeThankArea(orig);
+    const nativeBtn = findNativeHideLink(area);
+    if (nativeBtn) {
+      const oldHref = nativeBtn.getAttribute('href');
+      nativeBtn.removeAttribute('href');
+      try { nativeBtn.click(); } finally { if (oldHref !== null) nativeBtn.setAttribute('href', oldHref); }
+      return true;
+    }
+    const code = getHideOnclick(orig, area);
+    if (!code) return false;
+    const tmp = document.createElement('a');
+    tmp.setAttribute('onclick', code);
+    tmp.style.display = 'none';
+    // 挂到原回复内部（不可见），确保内联事件处理器在页面作用域正常执行
+    (area || orig).appendChild(tmp);
+    try { tmp.click(); } finally { tmp.remove(); }
+    return true;
+  }
+
   function syncCardActionGroup(reply, groupEl = null) {
     const group = groupEl || reply.querySelector(':scope > .v2x-card-actions');
     if (!group) return;
     const floor = getMeta(reply).floor || Number(reply.dataset.v2xFloor);
     const orig = findReplyByFloor(floor) || reply;
     const area = getNativeThankArea(orig);
-    const nativeHide = area ? (area.querySelector('a[onclick*="ignoreReply"]') || Array.from(area.querySelectorAll('a')).find(a => a.textContent.includes('隐藏'))) : null;
+    const nativeHide = findNativeHideLink(area);
+    const hideCode = getHideOnclick(orig, area);
     const nativeThank = area ? area.querySelector('a[onclick*="thankReply"]') : null;
     const hideBtn = group.querySelector('.v2x-hide-btn');
     const heartBtn = group.querySelector('.v2x-thank-btn');
     if (hideBtn) {
-      hideBtn.disabled = !nativeHide;
+      hideBtn.disabled = !hideCode;
       hideBtn.textContent = nativeHide && nativeHide.textContent.trim() ? nativeHide.textContent.trim() : '隐藏';
-      hideBtn.title = nativeHide ? '隐藏（调用原生功能）' : '原生隐藏不可用';
+      hideBtn.title = '隐藏（调用原生功能）';
     }
     if (heartBtn) {
       const author = getMeta(orig).author || getMeta(reply).author;
@@ -1655,23 +1708,9 @@
     const area = getNativeThankArea(orig);
     if (!area) return;
     watchNativeThankArea(floor, area);
-    const nativeBtn = kind === 'thank'
-      ? area.querySelector('a[onclick*="thankReply"]')
-      : (area.querySelector('a[onclick*="ignoreReply"]') || Array.from(area.querySelectorAll('a')).find(a => a.textContent.includes('隐藏')));
-    if (!nativeBtn) { syncAllCardGroups(floor); return; }
-    const oldHref = nativeBtn.getAttribute('href');
-    nativeBtn.removeAttribute('href');
-    try { nativeBtn.click(); } finally { if (oldHref !== null) nativeBtn.setAttribute('href', oldHref); }
-    if (kind === 'thank') {
-      syncAllCardGroups(floor);
-      for (const ms of [300, 800, 1500, 3000, 5000, 8000]) {
-        setTimeout(() => {
-          const curArea = getNativeThankArea(orig);
-          if (curArea) watchNativeThankArea(floor, curArea);
-          syncAllCardGroups(floor);
-        }, ms);
-      }
-    } else {
+    if (kind === 'hide') {
+      const ok = runNativeHide(orig);
+      if (!ok) { syncAllCardGroups(floor); return; }
       for (const ms of [200, 800, 2000]) {
         setTimeout(() => {
           const hiddenNow = !orig.isConnected || orig.style.display === 'none' || orig.offsetParent === null;
@@ -1679,6 +1718,20 @@
           else syncAllCardGroups(floor);
         }, ms);
       }
+      return;
+    }
+    const nativeBtn = area.querySelector('a[onclick*="thankReply"]');
+    if (!nativeBtn) { syncAllCardGroups(floor); return; }
+    const oldHref = nativeBtn.getAttribute('href');
+    nativeBtn.removeAttribute('href');
+    try { nativeBtn.click(); } finally { if (oldHref !== null) nativeBtn.setAttribute('href', oldHref); }
+    syncAllCardGroups(floor);
+    for (const ms of [300, 800, 1500, 3000, 5000, 8000]) {
+      setTimeout(() => {
+        const curArea = getNativeThankArea(orig);
+        if (curArea) watchNativeThankArea(floor, curArea);
+        syncAllCardGroups(floor);
+      }, ms);
     }
   }
 
