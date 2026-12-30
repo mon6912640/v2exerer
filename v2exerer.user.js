@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.7.0
+// @version      0.7.1
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
@@ -468,12 +468,23 @@
     #v2exerer-strict-tree .v2x-reply > table td { padding-top: 6px !important; padding-bottom: 6px !important; }
     #v2exerer-strict-tree .v2x-reply .avatar { width: 30px !important; height: 30px !important; }
     #v2exerer-strict-tree .v2x-reply .reply_content { margin-top: 3px; line-height: 1.55; }
-    .v2x-qr-card-btn {
-      appearance: none; border: 1px solid var(--v2x-border); padding: 1px 7px; border-radius: 3px;
-      background: var(--v2x-soft); color: var(--v2x-fg); cursor: pointer; font-size: 11px; line-height: 18px;
-      position: absolute; top: 10px; right: 68px; z-index: 2;
+    .v2x-reply .thank_area { display: none !important; }
+    .v2x-card-actions {
+      position: absolute; top: 9px; right: 64px; z-index: 2;
+      display: flex; align-items: center; gap: 5px;
     }
-    .v2x-qr-card-btn:hover { background: rgba(121,185,238,.24); }
+    .v2x-card-actions button {
+      appearance: none; border: 1px solid var(--v2x-border); padding: 1px 7px; border-radius: 3px;
+      background: var(--v2x-soft); color: var(--v2x-fg); cursor: pointer; font-size: 11px; line-height: 17px;
+      display: inline-flex; align-items: center; justify-content: center; height: 21px; box-sizing: border-box;
+    }
+    .v2x-card-actions button:hover { background: rgba(121, 185, 238, .24); }
+    .v2x-card-actions button:disabled { cursor: default; opacity: .4; background: transparent; }
+    .v2x-card-actions .v2x-thank-btn { padding: 1px 6px; }
+    .v2x-card-actions .v2x-thank-btn svg { display: block; fill: none; stroke: currentColor; }
+    .v2x-card-actions .v2x-thank-btn.v2x-thanked svg { color: #e5534b; fill: #e5534b; stroke: #e5534b; }
+    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled) { color: #d9706a; }
+    .v2x-card-actions .v2x-thank-btn:disabled:not(.v2x-thanked) { color: #8a97a3; }
     .v2x-quick-reply {
       position: relative; margin: 0 0 8px; padding: 8px;
       border: 1px solid var(--v2x-border); border-left: 3px solid var(--v2x-node-color, var(--v2x-accent)) !important;
@@ -901,12 +912,10 @@
       });
       holder.prepend(btn);
     }
-    if (!reply.querySelector(':scope > .v2x-qr-card-btn')) {
-      reply.append(el('button', {
-        type: 'button', class: 'v2x-qr-card-btn', text: '回复',
-        title: '原地快捷回复（快捷键 R）',
-      }));
+    if (!reply.querySelector(':scope > .v2x-card-actions')) {
+      reply.append(buildCardActionGroup(reply));
     }
+    syncCardActionGroup(reply);
 
     if (meta.content && !meta.content.dataset.v2xContentEnhanced) {
       meta.content.dataset.v2xContentEnhanced = '1';
@@ -1549,6 +1558,89 @@
 
     for (const root of roots) emit(root, 0, [], []);
     applyFilters();
+  }
+
+  function getCurrentUsername() {
+    const links = Array.from(document.querySelectorAll('#Top a[href^="/member/"], a[href^="/member/"]'));
+    const nav = links.find(a => !a.querySelector('img') && /^[A-Za-z0-9_-]{2,32}$/.test(a.textContent.trim()) && (a.getBoundingClientRect().top + window.scrollY) < 75);
+    return nav ? nav.textContent.trim() : '';
+  }
+
+  function buildCardActionGroup(reply) {
+    const group = el('div', { class: 'v2x-card-actions' });
+    group.append(
+      el('button', { type: 'button', class: 'v2x-qr-card-btn', text: '回复', title: '原地快捷回复（快捷键 R）' }),
+      el('button', { type: 'button', class: 'v2x-hide-btn', text: '隐藏', title: '隐藏（原生功能）' }),
+    );
+    const heartBtn = el('button', { type: 'button', class: 'v2x-thank-btn' });
+    heartBtn.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 20.3 4.9 13.2C1.5 9.8 3.5 4.4 7.7 4.1c2.2-.1 3.4 1 4.3 2.3.9-1.3 2.1-2.4 4.3-2.3 4.2.3 6.2 5.7 2.8 9.1L12 20.3z"/></svg>';
+    group.append(heartBtn);
+    syncCardActionGroup(reply, group);
+    return group;
+  }
+
+  function syncCardActionGroup(reply, groupEl = null) {
+    const group = groupEl || reply.querySelector(':scope > .v2x-card-actions');
+    if (!group) return;
+    const floor = getMeta(reply).floor || Number(reply.dataset.v2xFloor);
+    const orig = findReplyByFloor(floor) || reply;
+    const area = orig.querySelector('.thank_area');
+    const nativeHide = area ? (area.querySelector('a[onclick*="ignoreReply"]') || Array.from(area.querySelectorAll('a')).find(a => a.textContent.includes('隐藏'))) : null;
+    const nativeThank = area ? area.querySelector('a[onclick*="thankReply"]') : null;
+    const hideBtn = group.querySelector('.v2x-hide-btn');
+    const heartBtn = group.querySelector('.v2x-thank-btn');
+    if (hideBtn) {
+      hideBtn.disabled = !nativeHide;
+      hideBtn.textContent = nativeHide && nativeHide.textContent.trim() ? nativeHide.textContent.trim() : '隐藏';
+      hideBtn.title = nativeHide ? '隐藏（调用原生功能）' : '原生隐藏不可用';
+    }
+    if (heartBtn) {
+      const author = getMeta(orig).author || getMeta(reply).author;
+      const isOwn = !!author && author === getCurrentUsername();
+      if (isOwn) {
+        heartBtn.disabled = true;
+        heartBtn.classList.remove('v2x-thanked');
+        heartBtn.title = '自己的回复无需感谢';
+      } else if (nativeThank) {
+        heartBtn.disabled = false;
+        heartBtn.classList.remove('v2x-thanked');
+        heartBtn.title = '感谢回复者（原生 10 铜币确认）';
+      } else {
+        heartBtn.disabled = true;
+        heartBtn.classList.add('v2x-thanked');
+        heartBtn.title = '已感谢过';
+      }
+    }
+  }
+
+  function proxyNativeThankOrHide(btn, kind) {
+    const card = btn.closest('.v2x-reply');
+    if (!card) return;
+    const floor = getMeta(card).floor || Number(card.dataset.v2xFloor);
+    const orig = findReplyByFloor(floor) || card;
+    const area = orig.querySelector('.thank_area');
+    if (!area) return;
+    const nativeBtn = kind === 'thank'
+      ? area.querySelector('a[onclick*="thankReply"]')
+      : (area.querySelector('a[onclick*="ignoreReply"]') || Array.from(area.querySelectorAll('a')).find(a => a.textContent.includes('隐藏')));
+    if (!nativeBtn) { syncAllCardGroups(floor); return; }
+    const oldHref = nativeBtn.getAttribute('href');
+    nativeBtn.removeAttribute('href');
+    try { nativeBtn.click(); } finally { if (oldHref !== null) nativeBtn.setAttribute('href', oldHref); }
+    if (kind === 'thank') {
+      setTimeout(() => syncAllCardGroups(floor), 1200);
+      setTimeout(() => syncAllCardGroups(floor), 3000);
+    } else {
+      setTimeout(() => {
+        const hiddenNow = !orig.isConnected || orig.style.display === 'none' || orig.offsetParent === null;
+        if (hiddenNow && strictTreeMode) { renderStrictTree(); applyFilters(); }
+        else syncAllCardGroups(floor);
+      }, 500);
+    }
+  }
+
+  function syncAllCardGroups(floor) {
+    document.querySelectorAll(`.v2x-reply[data-v2x-floor="${floor}"]`).forEach(c => syncCardActionGroup(c));
   }
 
   const qrDrafts = new Map();
@@ -2596,6 +2688,20 @@
       scheduleHidePreview();
     });
     document.addEventListener('click', event => {
+      const hideBtn = event.target.closest('.v2x-hide-btn');
+      if (hideBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!hideBtn.disabled) proxyNativeThankOrHide(hideBtn, 'hide');
+        return;
+      }
+      const thankBtn = event.target.closest('.v2x-thank-btn');
+      if (thankBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!thankBtn.disabled) proxyNativeThankOrHide(thankBtn, 'thank');
+        return;
+      }
       const qrBtn = event.target.closest('.v2x-qr-card-btn');
       if (qrBtn) {
         event.preventDefault();
