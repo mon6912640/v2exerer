@@ -36,7 +36,7 @@
 ## 安装方法
 
 1. 浏览器安装扩展 [Violentmonkey](https://violentmonkey.github.io/)（或 Tampermonkey）。
-2. 下载本仓库的 [`v2exerer.user.js`](v2exerer.user.js)，用 Violentmonkey 打开安装；或在扩展面板「+」里新建脚本，把文件内容完整粘贴进去并保存。
+2. 直接点击直链安装：[**v2exerer.user.js**](https://raw.githubusercontent.com/mon6912640/v2exerer/main/v2exerer.user.js)（浏览器会调起暴力猴安装页）；也可以下载本仓库的 `v2exerer.user.js`，或在扩展面板「+」里新建脚本粘贴保存。
 3. 打开任意 V2EX 主题页（`https://www.v2ex.com/t/...`）或提醒页即可生效。更新脚本后，已打开的旧标签页需刷新一次。
 
 ## 快捷键与操作
