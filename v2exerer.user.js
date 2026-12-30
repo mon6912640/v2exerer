@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.5.4
-// @description  V2EX 跟帖阅读增强：紧凑排版、折叠与筛选、引用预览、新回复位置、按需加载全部回复
+// @version      0.6.0
+// @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
 // @match        https://www.v2ex.com/t/*
 // @match        https://v2ex.com/t/*
+// @match        https://www.v2ex.com/notifications*
+// @match        https://v2ex.com/notifications*
 // @run-at       document-idle
 // @noframes
 // @grant        GM_getValue
@@ -21,7 +23,12 @@
   const SETTINGS_KEY = 'v2exerer:settings:v1';
   const STATE_PREFIX = 'v2exerer:state:v1:';
   const topicMatch = location.pathname.match(/^\/t\/(\d+)/);
-  if (!topicMatch) return;
+  if (!topicMatch) {
+    if (location.pathname.startsWith('/notifications')) {
+      enhanceNotificationsPage().catch(err => console.error('[v2exerer] 通知跳转核对初始化失败:', err));
+    }
+    return;
+  }
 
   const topicId = topicMatch[1];
   const defaults = {
@@ -542,6 +549,169 @@
   function findReplyByFloor(floor) {
     const wanted = Number(floor);
     return getReplies().find(r => getMeta(r).floor === wanted) || null;
+  }
+
+  function findReplyById(id) {
+    const wanted = String(id);
+    return getReplies().find(r => getMeta(r).id === Number(wanted) || r.getAttribute('data-reply-id') === wanted || r.id === `r_${wanted}`) || null;
+  }
+
+  async function enhanceNotificationsPage() {
+    const norm = s => (s || '').replace(/\s+/g, '').trim();
+    const pageCache = new Map();
+    const rowStates = new WeakMap();
+
+    GM_addStyle(`
+      .v2x-n-badge { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px;
+        font-size: 11px; line-height: 17px; background: rgba(121,185,238,.16); color: inherit;
+        vertical-align: 1px; white-space: nowrap; cursor: help; }
+      .v2x-n-badge.v2x-n-pending { opacity: .55; }
+      .v2x-n-badge.v2x-n-ok { background: rgba(129,199,132,.20); opacity: .95; }
+      .v2x-n-badge.v2x-n-fail { background: rgba(255,183,77,.20); }
+      a.topic-link.v2x-n-verified { text-decoration: none; border-bottom: 1px dotted rgba(129,199,132,.8); }
+    `);
+
+    const rows = Array.from(document.querySelectorAll('.cell')).filter(c => c.querySelector('a.topic-link'));
+    if (!rows.length) return;
+    const statusBar = document.createElement('div');
+    statusBar.style.cssText = 'margin: 2px 0 8px; font-size: 12px; opacity: .82;';
+    statusBar.textContent = `v2exerer：正在核对 ${rows.length} 条提醒的真实回复目标…`;
+    rows[0].parentElement.insertBefore(statusBar, rows[0]);
+
+    async function fetchTopicPage(tid, p) {
+      const key = `${tid}:${p}`;
+      if (!pageCache.has(key)) {
+        pageCache.set(key, (async () => {
+          const res = await fetch(`/t/${tid}?p=${p}`, { credentials: 'same-origin' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const html = await res.text();
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const cells = Array.from(doc.querySelectorAll('.cell'))
+            .filter(c => c.querySelector('.reply_content'))
+            .map(c => {
+              const idRaw = c.getAttribute('data-reply-id') || (c.id || '').replace(/^r_/, '');
+              const no = parseInt(c.querySelector('.no')?.textContent || '0', 10) || 0;
+              const au = c.querySelector('strong a')?.textContent.trim() || '';
+              return { id: idRaw, no, au, txt: norm(c.querySelector('.reply_content')?.textContent) };
+            });
+          let maxPage = 1;
+          doc.querySelectorAll('a[href*="?p="]').forEach(link => {
+            const m = (link.getAttribute('href') || '').match(/[?&]p=(\d+)/);
+            if (m) maxPage = Math.max(maxPage, Number(m[1]));
+          });
+          return { cells, maxPage };
+        })().catch(err => { pageCache.delete(key); throw err; }));
+      }
+      return pageCache.get(key);
+    }
+
+    async function resolveRow(row) {
+      const a = row.querySelector('a.topic-link');
+      const href = a.getAttribute('href') || '';
+      const m = href.match(/\/t\/(\d+)/);
+      const payload = norm(row.querySelector('.payload')?.textContent || '');
+      if (!m || !payload) return null;
+      const tid = m[1];
+      const actorLink = row.querySelector('a[href^="/member/"] strong') || row.querySelector('a[href^="/member/"]');
+      const actor = actorLink ? actorLink.textContent.trim() : '';
+      const isThank = /感谢了/.test(row.textContent.slice(0, 260));
+      const first = await fetchTopicPage(tid, 1);
+      const maxPage = first.maxPage;
+      const hm = href.match(/#reply(\d+)/);
+      const guessed = hm ? Math.min(maxPage, Math.max(1, Math.ceil(Number(hm[1]) / 100))) : 1;
+      const pages = [];
+      for (const p of [1, guessed, ...Array.from({ length: maxPage - 1 }, (_, i) => i + 2)]) {
+        if (!pages.includes(p)) pages.push(p);
+      }
+      const toTry = pages.slice(0, 8);
+      for (let i = 0; i < toTry.length; i++) {
+        const p = toTry[i];
+        const pg = p === 1 ? first : await fetchTopicPage(tid, p);
+        const probe = payload.slice(0, 50);
+        let hits = pg.cells.filter(c => probe && c.txt.includes(probe));
+        if (!hits.length && payload.length > 25) {
+          const shortProbe = payload.slice(0, 25);
+          hits = pg.cells.filter(c => c.txt.includes(shortProbe));
+        }
+        if (hits.length > 1 && !isThank && actor) {
+          const byAu = hits.filter(c => c.au === actor);
+          if (byAu.length) hits = byAu;
+        }
+        if (hits.length) {
+          return { ...hits[0], page: p, ambiguous: hits.length > 1 };
+        }
+        if (i < toTry.length - 1) await new Promise(r => setTimeout(r, 260));
+      }
+      return null;
+    }
+
+    let doneCount = 0;
+    let okCount = 0;
+    let cursor = 0;
+    async function worker() {
+      while (cursor < rows.length) {
+        const row = rows[cursor++];
+        const link = row.querySelector('a.topic-link');
+        const state = { done: false, originalHref: link.getAttribute('href') || '', promise: null };
+        rowStates.set(row, state);
+        const badge = document.createElement('span');
+        badge.className = 'v2x-n-badge v2x-n-pending';
+        badge.textContent = '核对中…';
+        link.insertAdjacentElement('afterend', badge);
+
+        state.promise = resolveRow(row).then(res => {
+          state.done = true;
+          doneCount++;
+          badge.classList.remove('v2x-n-pending');
+          if (res) {
+            const url = `https://www.v2ex.com/t/${(link.getAttribute('href') || '').match(/\/t\/(\d+)/)[1]}?p=${res.page}#r_${res.id}`;
+            // Keep tid captured before href is rewritten
+            const u = new URL(url);
+            link.setAttribute('href', u.pathname + u.search + u.hash);
+            state.resolvedUrl = u.href;
+            link.classList.add('v2x-n-verified');
+            link.title = `已核对正文匹配目标：第 ${res.no} 楼 · ${res.au}（精确回复 ID）`;
+            badge.classList.add('v2x-n-ok');
+            badge.textContent = `→ 第 ${res.no} 楼 · ${res.au}`;
+            badge.title = link.title;
+            okCount++;
+          } else {
+            badge.classList.add('v2x-n-fail');
+            badge.textContent = '未核对到';
+            link.title = '未在主题中匹配到正文，保留原链接';
+          }
+          statusBar.textContent = doneCount === rows.length
+            ? `v2exerer：已核对完成 ${okCount}/${rows.length} 条提醒（绿色标签为匹配到的目标楼层与作者，点击直达）`
+            : `v2exerer：正在核对提醒真实回复… ${doneCount}/${rows.length}`;
+          return res ? state.resolvedUrl : state.originalHref;
+        }).catch(err => {
+          state.done = true;
+          doneCount++;
+          badge.classList.remove('v2x-n-pending');
+          badge.classList.add('v2x-n-fail');
+          badge.textContent = '核对失败';
+          console.warn('[v2exerer] 通知核对失败:', err);
+          return state.originalHref;
+        });
+      }
+    }
+
+    document.addEventListener('click', event => {
+      const link = event.target.closest('a.topic-link');
+      if (!link) return;
+      const row = link.closest('.cell');
+      const state = row && rowStates.get(row);
+      if (!state || state.done) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const openBlank = event.ctrlKey || event.metaKey || event.shiftKey;
+      state.promise.then(url => {
+        if (openBlank) window.open(url, '_blank');
+        else location.href = url;
+      });
+    }, true);
+
+    await Promise.all([worker(), worker(), worker()]);
   }
 
   function findRelatedByUser(username, fromReply) {
@@ -1765,19 +1935,64 @@
     return null;
   }
 
+  async function ensureReplyByIdLoaded(id) {
+    let target = findReplyById(id);
+    if (target) return target;
+    const info = pageInfo();
+    if (info.maxPage <= 1 || loadedPages.size >= info.maxPage) return null;
+    const currentP = info.current || 1;
+    const candidates = [];
+    for (let p = 1; p <= info.maxPage; p++) if (!loadedPages.has(p)) candidates.push(p);
+    candidates.sort((a, b) => (Math.abs(a - currentP) - Math.abs(b - currentP)) || a - b);
+    const toTry = candidates.slice(0, 8);
+    const status = toolbar?.querySelector('#v2x-status');
+    for (let i = 0; i < toTry.length; i++) {
+      const p = toTry[i];
+      if (status) status.textContent = `正在定位回复 #${id}（加载第 ${p} 页…）`;
+      try {
+        const u = new URL(location.href);
+        u.searchParams.set('p', String(p));
+        u.hash = '';
+        const res = await fetch(u.href, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const fetched = parseFetchedReplies(await res.text());
+        loadedPages.add(p);
+        if (fetched.length) {
+          appendFetchedReplies(fetched, `第 ${p} 页（定位加载）`);
+          enhanceAll();
+          rebuildUserPanel();
+          updateLoadButton();
+        }
+        target = findReplyById(id);
+        if (target) break;
+      } catch (err) {
+        console.warn('[v2exerer] 定位回复页失败:', p, err);
+      }
+      if (i < toTry.length - 1) await new Promise(resolve => setTimeout(resolve, 450));
+    }
+    if (status && status.textContent.includes('正在定位')) status.textContent = '';
+    return target || findReplyById(id);
+  }
+
   let hashJumpToken = 0;
   function handleLocationHash() {
-    const m = location.hash.match(/^#reply(\d+)$/);
-    if (!m) return;
-    const floor = Number(m[1]);
+    const mId = location.hash.match(/^#r_(\d+)$/);
+    const mFloor = location.hash.match(/^#reply(\d+)$/);
+    if (!mId && !mFloor) return;
+    const replyId = mId ? Number(mId[1]) : 0;
+    const floor = mFloor ? Number(mFloor[1]) : 0;
     const token = ++hashJumpToken;
     setTimeout(async () => {
       if (token !== hashJumpToken) return;
-      const target = await jumpToFloorOrLoad(floor, false, 'auto');
+      const target = replyId
+        ? (findReplyById(replyId) || await ensureReplyByIdLoaded(replyId))
+        : (findReplyByFloor(floor) || await ensureFloorLoaded(floor));
       if (!target || token !== hashJumpToken) return;
+      jumpToReply(target, false, 'auto');
+      const targetFloor = getMeta(target).floor;
       setTimeout(() => {
         if (token !== hashJumpToken) return;
-        const visual = (strictTreeMode && strictTreeContainer && strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${floor}"]`)) || target;
+        const visual = (strictTreeMode && strictTreeContainer && strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${targetFloor}"]`)) || target;
         if (visual && Math.abs(visual.getBoundingClientRect().top - getJumpTopOffset()) > 24) {
           scrollToEntryBelowToolbar(visual, 'auto');
           visual.classList.remove('v2x-flash');
