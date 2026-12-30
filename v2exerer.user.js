@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.7.3
+// @version      0.7.4
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
@@ -481,10 +481,16 @@
     .v2x-card-actions button:hover { background: rgba(121, 185, 238, .24); }
     .v2x-card-actions button:disabled { cursor: default; opacity: .4; background: transparent; }
     .v2x-card-actions .v2x-thank-btn { padding: 1px 6px; }
-    .v2x-card-actions .v2x-thank-btn svg { display: block; fill: none; stroke: currentColor; }
-    .v2x-card-actions .v2x-thank-btn.v2x-thanked svg { color: #e5534b; fill: #e5534b; stroke: #e5534b; }
-    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled) { color: #d9706a; }
-    .v2x-card-actions .v2x-thank-btn:disabled:not(.v2x-thanked) { color: #8a97a3; }
+    .v2x-card-actions .v2x-thank-btn svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; }
+    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled) {
+      background: rgba(255, 77, 79, .13); border-color: rgba(255, 77, 79, .42); color: #ff4d4f;
+    }
+    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled):hover { background: rgba(255, 77, 79, .26); }
+    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled) svg { color: #ff4d4f; fill: #ff4d4f; stroke: #ff4d4f; }
+    .v2x-card-actions .v2x-thank-btn.v2x-thanked { background: rgba(255, 77, 79, .10); border-color: rgba(255, 77, 79, .32); opacity: 1 !important; cursor: default; }
+    .v2x-card-actions .v2x-thank-btn.v2x-thanked svg { color: #c62828; fill: #c62828; stroke: #c62828; }
+    .v2x-card-actions .v2x-thank-btn:disabled:not(.v2x-thanked) { opacity: 1; background: transparent; border-color: var(--v2x-border); }
+    .v2x-card-actions .v2x-thank-btn:disabled:not(.v2x-thanked) svg { color: #8a97a3; fill: none; stroke: #8a97a3; }
     .v2x-quick-reply {
       position: relative; margin: 0 0 8px; padding: 8px;
       border: 1px solid var(--v2x-border); border-left: 3px solid var(--v2x-node-color, var(--v2x-accent)) !important;
@@ -1581,8 +1587,7 @@
 
   function getNativeThankArea(orig) {
     if (!orig) return null;
-    const rid = getMeta(orig).id || String(orig.id || '').replace(/^r_/, '');
-    return (rid ? orig.querySelector(`#thank_area_${rid}`) : null) || orig.querySelector('[id^="thank_area_"]') || orig.querySelector('.thank_area');
+    return orig.querySelector('.thank_area') || orig.querySelector('[id^="thank_area_"]');
   }
 
   function syncCardActionGroup(reply, groupEl = null) {
