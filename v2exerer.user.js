@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.5.3
+// @version      0.5.4
 // @description  V2EX 跟帖阅读增强：紧凑排版、折叠与筛选、引用预览、新回复位置、按需加载全部回复
 // @author       local
 // @license      MIT
@@ -1626,6 +1626,18 @@
     if (save) gmSet(SETTINGS_KEY, settings);
   }
 
+  function getJumpTopOffset() {
+    const bar = toolbar || document.getElementById('v2exerer-toolbar');
+    const h = bar ? bar.getBoundingClientRect().height : 0;
+    return Math.ceil(Math.max(h, 60) + 20);
+  }
+
+  function scrollToEntryBelowToolbar(visual, behavior = 'smooth') {
+    if (!visual) return;
+    const targetY = visual.getBoundingClientRect().top + window.scrollY - getJumpTopOffset();
+    window.scrollTo({ top: Math.max(0, targetY), behavior });
+  }
+
   function jumpToReply(reply, push = true, behavior = 'smooth') {
     if (!reply) return;
     const floor = getMeta(reply).floor;
@@ -1645,7 +1657,7 @@
         const back = toolbar?.querySelector('[data-v2x-back]');
         if (back) back.disabled = false;
       }
-      visual.scrollIntoView({ behavior, block: 'start' });
+      scrollToEntryBelowToolbar(visual, behavior);
       visual.classList.remove('v2x-flash');
       void visual.offsetWidth;
       visual.classList.add('v2x-flash');
@@ -1673,7 +1685,7 @@
       const back = toolbar?.querySelector('[data-v2x-back]');
       if (back) back.disabled = false;
     }
-    visual.scrollIntoView({ behavior, block: 'start' });
+    scrollToEntryBelowToolbar(visual, behavior);
     visual.classList.remove('v2x-flash');
     void visual.offsetWidth;
     visual.classList.add('v2x-flash');
@@ -1766,8 +1778,8 @@
       setTimeout(() => {
         if (token !== hashJumpToken) return;
         const visual = (strictTreeMode && strictTreeContainer && strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${floor}"]`)) || target;
-        if (visual && Math.abs(visual.getBoundingClientRect().top) > 160) {
-          visual.scrollIntoView({ behavior: 'auto', block: 'start' });
+        if (visual && Math.abs(visual.getBoundingClientRect().top - getJumpTopOffset()) > 24) {
+          scrollToEntryBelowToolbar(visual, 'auto');
           visual.classList.remove('v2x-flash');
           void visual.offsetWidth;
           visual.classList.add('v2x-flash');
