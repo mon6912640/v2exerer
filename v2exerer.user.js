@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.7.4
+// @version      0.7.5
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
@@ -482,15 +482,17 @@
     .v2x-card-actions button:disabled { cursor: default; opacity: .4; background: transparent; }
     .v2x-card-actions .v2x-thank-btn { padding: 1px 6px; }
     .v2x-card-actions .v2x-thank-btn svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; }
-    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled) {
-      background: rgba(255, 77, 79, .13); border-color: rgba(255, 77, 79, .42); color: #ff4d4f;
+    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled) { background: transparent; color: #8d98a5; }
+    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled):hover { background: rgba(255, 77, 79, .12); color: #ff4d4f; }
+    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled) svg { color: #8d98a5; fill: none; stroke: #8d98a5; stroke-width: 2.2px; }
+    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled):hover svg { stroke: #ff4d4f; }
+    .v2x-card-actions .v2x-thank-btn.v2x-thanked {
+      background: rgba(255, 45, 45, .20); border-color: #ff3b30; opacity: 1 !important; cursor: default;
+      box-shadow: 0 0 8px rgba(255, 45, 45, .38);
     }
-    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled):hover { background: rgba(255, 77, 79, .26); }
-    .v2x-card-actions .v2x-thank-btn:not(.v2x-thanked):not(:disabled) svg { color: #ff4d4f; fill: #ff4d4f; stroke: #ff4d4f; }
-    .v2x-card-actions .v2x-thank-btn.v2x-thanked { background: rgba(255, 77, 79, .10); border-color: rgba(255, 77, 79, .32); opacity: 1 !important; cursor: default; }
-    .v2x-card-actions .v2x-thank-btn.v2x-thanked svg { color: #c62828; fill: #c62828; stroke: #c62828; }
+    .v2x-card-actions .v2x-thank-btn.v2x-thanked svg { color: #ff2d2d; fill: #ff2d2d; stroke: #ff2d2d; }
     .v2x-card-actions .v2x-thank-btn:disabled:not(.v2x-thanked) { opacity: 1; background: transparent; border-color: var(--v2x-border); }
-    .v2x-card-actions .v2x-thank-btn:disabled:not(.v2x-thanked) svg { color: #8a97a3; fill: none; stroke: #8a97a3; }
+    .v2x-card-actions .v2x-thank-btn:disabled:not(.v2x-thanked) svg { color: #6e7a87; fill: none; stroke: #6e7a87; }
     .v2x-quick-reply {
       position: relative; margin: 0 0 8px; padding: 8px;
       border: 1px solid var(--v2x-border); border-left: 3px solid var(--v2x-node-color, var(--v2x-accent)) !important;
