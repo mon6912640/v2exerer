@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.5.2
+// @version      0.5.3
 // @description  V2EX 跟帖阅读增强：紧凑排版、折叠与筛选、引用预览、新回复位置、按需加载全部回复
 // @author       local
 // @license      MIT
@@ -1626,7 +1626,7 @@
     if (save) gmSet(SETTINGS_KEY, settings);
   }
 
-  function jumpToReply(reply, push = true) {
+  function jumpToReply(reply, push = true, behavior = 'smooth') {
     if (!reply) return;
     const floor = getMeta(reply).floor;
     if (strictTreeMode && strictTreeContainer) {
@@ -1645,7 +1645,7 @@
         const back = toolbar?.querySelector('[data-v2x-back]');
         if (back) back.disabled = false;
       }
-      visual.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      visual.scrollIntoView({ behavior, block: 'start' });
       visual.classList.remove('v2x-flash');
       void visual.offsetWidth;
       visual.classList.add('v2x-flash');
@@ -1673,26 +1673,107 @@
       const back = toolbar?.querySelector('[data-v2x-back]');
       if (back) back.disabled = false;
     }
-    visual.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    visual.scrollIntoView({ behavior, block: 'start' });
     visual.classList.remove('v2x-flash');
     void visual.offsetWidth;
     visual.classList.add('v2x-flash');
   }
 
-  async function jumpToFloorOrLoad(floor) {
+  async function ensureFloorLoaded(floor) {
     let target = findReplyByFloor(floor);
-    if (!target && pageInfo().maxPage > loadedPages.size) {
-      await loadAll(floor);
-      target = findReplyByFloor(floor);
-    }
-    if (target) jumpToReply(target);
-    else {
-      const status = toolbar?.querySelector('#v2x-status');
-      if (status) {
-        status.textContent = `未找到 ${floor} 楼`;
-        setTimeout(() => { status.textContent = ''; }, 3000);
+    if (target) return target;
+    const info = pageInfo();
+    if (info.maxPage <= 1 || loadedPages.size >= info.maxPage) return null;
+    const guessed = Math.min(info.maxPage, Math.max(1, Math.ceil(floor / 100)));
+    const candidates = [];
+    for (let p = 1; p <= info.maxPage; p++) if (!loadedPages.has(p)) candidates.push(p);
+    candidates.sort((a, b) => (Math.abs(a - guessed) - Math.abs(b - guessed)) || a - b);
+    const toTry = candidates.slice(0, 8);
+    const status = toolbar?.querySelector('#v2x-status');
+    for (let i = 0; i < toTry.length; i++) {
+      const p = toTry[i];
+      if (status) status.textContent = `正在定位 ${floor} 楼（加载第 ${p} 页…）`;
+      try {
+        const u = new URL(location.href);
+        u.searchParams.set('p', String(p));
+        u.hash = '';
+        const res = await fetch(u.href, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const fetched = parseFetchedReplies(await res.text());
+        loadedPages.add(p);
+        if (fetched.length) {
+          appendFetchedReplies(fetched, `第 ${p} 页（定位加载）`);
+          enhanceAll();
+          rebuildUserPanel();
+          updateLoadButton();
+        }
+        target = findReplyByFloor(floor);
+        if (target) break;
+      } catch (err) {
+        console.warn('[v2exerer] 定位加载页失败:', p, err);
       }
+      if (i < toTry.length - 1) await new Promise(resolve => setTimeout(resolve, 450));
     }
+    if (status && status.textContent.includes('正在定位')) status.textContent = '';
+    return target || findReplyByFloor(floor);
+  }
+
+  function appendFetchedReplies(fetched, markerText) {
+    const parent = replyBox || getReplies().slice(-1)[0]?.parentElement;
+    if (!parent || !fetched.length) return 0;
+    const existingIds = new Set(getReplies().map(r => getMeta(r).id).filter(Boolean));
+    const lastNode = getReplies().slice(-1)[0];
+    const pageMarker = el('div', { class: 'v2x-page-marker', text: markerText });
+    parent.insertBefore(pageMarker, lastNode ? lastNode.nextSibling : null);
+    let cursor = pageMarker;
+    let added = 0;
+    for (const old of fetched) {
+      const idM = String(old.id || '').match(/(\d{5,})/);
+      if (idM && existingIds.has(Number(idM[1]))) continue;
+      const node = document.importNode(old, true);
+      parent.insertBefore(node, cursor.nextSibling);
+      cursor = node;
+      added++;
+    }
+    if (!added) pageMarker.remove();
+    return added;
+  }
+
+  async function jumpToFloorOrLoad(floor, push = true, behavior = 'smooth') {
+    let target = findReplyByFloor(floor) || await ensureFloorLoaded(floor);
+    if (target) {
+      jumpToReply(target, push, behavior);
+      return target;
+    }
+    const status = toolbar?.querySelector('#v2x-status');
+    if (status) {
+      status.textContent = `未找到 ${floor} 楼`;
+      setTimeout(() => { status.textContent = ''; }, 3000);
+    }
+    return null;
+  }
+
+  let hashJumpToken = 0;
+  function handleLocationHash() {
+    const m = location.hash.match(/^#reply(\d+)$/);
+    if (!m) return;
+    const floor = Number(m[1]);
+    const token = ++hashJumpToken;
+    setTimeout(async () => {
+      if (token !== hashJumpToken) return;
+      const target = await jumpToFloorOrLoad(floor, false, 'auto');
+      if (!target || token !== hashJumpToken) return;
+      setTimeout(() => {
+        if (token !== hashJumpToken) return;
+        const visual = (strictTreeMode && strictTreeContainer && strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${floor}"]`)) || target;
+        if (visual && Math.abs(visual.getBoundingClientRect().top) > 160) {
+          visual.scrollIntoView({ behavior: 'auto', block: 'start' });
+          visual.classList.remove('v2x-flash');
+          void visual.offsetWidth;
+          visual.classList.add('v2x-flash');
+        }
+      }, 1000);
+    }, 250);
   }
 
   function pageInfo() {
@@ -2049,6 +2130,8 @@
     insertNewMarker();
     setupPositionTracking();
     setupEvents();
+    handleLocationHash();
+    window.addEventListener('hashchange', handleLocationHash);
 
     try {
       if (sessionStorage.getItem('v2exerer:autoLoad') === '1') {
