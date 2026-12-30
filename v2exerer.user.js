@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.6.1
+// @version      0.7.0
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
@@ -468,6 +468,35 @@
     #v2exerer-strict-tree .v2x-reply > table td { padding-top: 6px !important; padding-bottom: 6px !important; }
     #v2exerer-strict-tree .v2x-reply .avatar { width: 30px !important; height: 30px !important; }
     #v2exerer-strict-tree .v2x-reply .reply_content { margin-top: 3px; line-height: 1.55; }
+    .v2x-qr-card-btn {
+      appearance: none; border: 1px solid var(--v2x-border); padding: 1px 7px; border-radius: 3px;
+      background: var(--v2x-soft); color: var(--v2x-fg); cursor: pointer; font-size: 11px; line-height: 18px;
+      position: absolute; top: 10px; right: 68px; z-index: 2;
+    }
+    .v2x-qr-card-btn:hover { background: rgba(121,185,238,.24); }
+    .v2x-quick-reply {
+      position: relative; margin: 0 0 8px; padding: 8px;
+      border: 1px solid var(--v2x-border); border-left: 3px solid var(--v2x-node-color, var(--v2x-accent)) !important;
+      border-radius: 5px; background: var(--v2x-soft); color: var(--v2x-fg);
+    }
+    .v2x-qr-textarea {
+      box-sizing: border-box; width: 100%; min-height: 66px; resize: vertical; padding: 7px 9px;
+      border: 1px solid var(--v2x-border); border-radius: 4px;
+      background: var(--v2x-bg); color: var(--v2x-fg); font-size: 13px; line-height: 1.55; font-family: inherit;
+    }
+    .v2x-qr-textarea:focus { outline: none; border-color: var(--v2x-accent); }
+    .v2x-qr-footer { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+    .v2x-qr-hint { font-size: 11px; opacity: .65; margin-left: auto; }
+    .v2x-qr-status { font-size: 12px; color: var(--v2x-fg); }
+    .v2x-qr-status.v2x-qr-err { color: #ef8a8a; }
+    .v2x-qr-status.v2x-qr-ok { color: #81c784; }
+    .v2x-qr-mention-box {
+      position: absolute; z-index: 50; margin-top: 2px; min-width: 190px; max-height: 200px; overflow: auto;
+      background: var(--v2x-bg); color: var(--v2x-fg); border: 1px solid var(--v2x-border); border-radius: 4px;
+      box-shadow: 0 4px 14px rgba(0,0,0,.25);
+    }
+    .v2x-qr-m-item { padding: 5px 10px; font-size: 12px; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; }
+    .v2x-qr-m-item.v2x-qr-m-active, .v2x-qr-m-item:hover { background: var(--v2x-soft); }
   `;
 
   function el(tag, props = {}, children = []) {
@@ -871,6 +900,12 @@
         toggleFold(reply);
       });
       holder.prepend(btn);
+    }
+    if (!reply.querySelector(':scope > .v2x-qr-card-btn')) {
+      reply.append(el('button', {
+        type: 'button', class: 'v2x-qr-card-btn', text: '回复',
+        title: '原地快捷回复（快捷键 R）',
+      }));
     }
 
     if (meta.content && !meta.content.dataset.v2xContentEnhanced) {
@@ -1514,6 +1549,284 @@
 
     for (const root of roots) emit(root, 0, [], []);
     applyFilters();
+  }
+
+  const qrDrafts = new Map();
+  let activeQrBox = null;
+  let hoveredQrFloor = 0;
+
+  function getQrCandidateAuthors() {
+    const counts = new Map();
+    for (const r of getReplies()) {
+      const name = getMeta(r).author;
+      if (name && name !== '未知用户') counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+  }
+
+  function closeActiveQuickReply(saveDraft = true) {
+    if (!activeQrBox) return;
+    const box = activeQrBox;
+    activeQrBox = null;
+    const ta = box.querySelector('.v2x-qr-textarea');
+    const reply = box._v2xAnchorReply;
+    if (saveDraft && ta && reply) qrDrafts.set(reply, ta.value);
+    box.remove();
+  }
+
+  async function submitQuickReply(anchorReply, textarea, statusEl, submitBtn, cancelBtn) {
+    const text = textarea.value.trim();
+    if (!text) {
+      statusEl.textContent = '内容不能为空';
+      statusEl.className = 'v2x-qr-status v2x-qr-err';
+      return;
+    }
+    const form = document.querySelector('form[action*="/t/"]') || [...document.querySelectorAll('form')].find(f => f.querySelector('textarea[name="content"]'));
+    if (!form) {
+      statusEl.textContent = '找不到原生回复表单';
+      statusEl.className = 'v2x-qr-status v2x-qr-err';
+      return;
+    }
+    submitBtn.disabled = true;
+    cancelBtn.disabled = true;
+    statusEl.className = 'v2x-qr-status';
+    statusEl.textContent = '正在发送…';
+    try {
+      let onceVal = form.elements.once?.value || '';
+      try {
+        const r0 = await fetch(`/t/${topicId}?p=1`, { credentials: 'same-origin', cache: 'no-store' });
+        if (r0.ok) {
+          const d0 = new DOMParser().parseFromString(await r0.text(), 'text/html');
+          const freshOnce = d0.querySelector('input[name="once"]')?.value;
+          if (freshOnce) onceVal = freshOnce;
+        }
+      } catch (_) {}
+      const params = new URLSearchParams();
+      params.set('content', text);
+      params.set('once', onceVal);
+      params.set('parent_id', String(getMeta(anchorReply).id || ''));
+      params.set('return_to_page', form.elements.return_to_page?.value || '1');
+      const action = form.getAttribute('action') || `/t/${topicId}`;
+      const response = await fetch(action, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: params,
+      });
+      if (response.redirected) throw new Error('登录状态已失效，请刷新页面后重试');
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      let data;
+      try { data = await response.json(); } catch (_) { throw new Error('服务器未返回 JSON（可能触发限流或验证）'); }
+      if (!data || !data.success) {
+        throw new Error(data?.message || data?.error || '发送失败（可能回复过于频繁或内容被拦截）');
+      }
+      if (form.elements.once && onceVal) form.elements.once.value = onceVal;
+      qrDrafts.delete(anchorReply);
+      statusEl.textContent = '发送成功，正在定位新回复…';
+      statusEl.className = 'v2x-qr-status v2x-qr-ok';
+      closeActiveQuickReply(false);
+
+      const newId = Number(data.reply_id) || 0;
+      try {
+        const postUrl = data.url || location.pathname;
+        const res2 = await fetch(postUrl, { credentials: 'same-origin' });
+        if (res2.ok) {
+          const fetched = parseFetchedReplies(await res2.text());
+          const pNum = Number(new URL(postUrl, location.origin).searchParams.get('p')) || 1;
+          loadedPages.add(pNum);
+          if (fetched.length) {
+            appendFetchedReplies(fetched, `第 ${pNum} 页（同步最新回复）`);
+            enhanceAll();
+            rebuildUserPanel();
+            updateLoadButton();
+          }
+        }
+      } catch (err) {
+        console.warn('[v2exerer] 同步新回复失败，尝试按页加载:', err);
+      }
+      const u = new URL(location.href);
+      if (newId) u.hash = `#r_${newId}`;
+      history.replaceState(null, '', u.href);
+      const target = (newId ? findReplyById(newId) : null) || (newId ? await ensureReplyByIdLoaded(newId) : null);
+      if (target) {
+        jumpToReply(target, false, 'smooth');
+        const f = getMeta(target).floor;
+        setTimeout(() => {
+          const visual = (strictTreeMode && strictTreeContainer && strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${f}"]`)) || target;
+          if (visual) {
+            scrollToEntryBelowToolbar(visual, 'auto');
+            visual.classList.remove('v2x-flash');
+            void visual.offsetWidth;
+            visual.classList.add('v2x-flash');
+          }
+        }, 900);
+      } else {
+        window.location.reload();
+      }
+    } catch (err) {
+      submitBtn.disabled = false;
+      cancelBtn.disabled = false;
+      statusEl.textContent = String(err?.message || err);
+      statusEl.className = 'v2x-qr-status v2x-qr-err';
+    }
+  }
+
+  function openQuickReplyByFloor(floor) {
+    const reply = findReplyByFloor(Number(floor));
+    if (!reply) return;
+    const meta = getMeta(reply);
+    if (!strictTreeMode && reply.style.display === 'none') {
+      onlyOP = false;
+      selectedUsers.clear();
+      applyFilters();
+    }
+
+    let host = null;
+    let insertAfter = null;
+    if (strictTreeMode && strictTreeContainer) {
+      const entry = strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${floor}"]`);
+      if (entry) {
+        const existing = entry.querySelector(':scope > .v2x-quick-reply');
+        if (existing) {
+          if (activeQrBox === existing) { closeActiveQuickReply(true); return; }
+          closeActiveQuickReply(true);
+        }
+        host = entry;
+        insertAfter = entry.querySelector(':scope > .v2x-tree-card-wrap');
+      }
+    }
+    if (!host) {
+      const existing = reply.querySelector(':scope > .v2x-quick-reply');
+      if (existing) {
+        if (activeQrBox === existing) { closeActiveQuickReply(true); return; }
+        closeActiveQuickReply(true);
+      }
+      host = reply;
+      insertAfter = reply;
+    }
+    closeActiveQuickReply(true);
+
+    const textarea = el('textarea', {
+      class: 'v2x-qr-textarea', rows: '3',
+      placeholder: `回复 @${meta.author}（Ctrl+Enter 发送，Esc 收起）`,
+      'aria-label': '快捷回复输入框',
+    });
+    textarea.value = qrDrafts.has(reply) ? qrDrafts.get(reply) : `@${meta.author} #${meta.floor} `;
+
+    const mentionBox = el('div', { class: 'v2x-qr-mention-box' });
+    mentionBox.hidden = true;
+    let mentionState = { items: [], start: 0, end: 0, active: 0 };
+
+    const statusEl = el('span', { class: 'v2x-qr-status', text: '' });
+    const submitBtn = button('发送', () => submitQuickReply(reply, textarea, statusEl, submitBtn, cancelBtn), 'v2x-btn v2x-qr-submit');
+    const cancelBtn = button('取消', () => closeActiveQuickReply(true), 'v2x-btn');
+    const fallbackBtn = button('底部编辑', () => {
+      const draft = textarea.value;
+      const nativeTa = form_textarea();
+      closeActiveQuickReply(true);
+      if (nativeTa) {
+        nativeTa.value = draft;
+        nativeTa.focus();
+        nativeTa.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 'v2x-btn');
+    fallbackBtn.title = '把内容填入页面底部的原生回复框';
+    function form_textarea() {
+      const form = document.querySelector('form[action*="/t/"]');
+      return form?.elements?.content || document.querySelector('textarea[name="content"]');
+    }
+
+    function hideMentions() {
+      mentionBox.hidden = true;
+      mentionState.items = [];
+    }
+
+    function applyMention(index) {
+      const name = mentionState.items[index];
+      if (!name) return;
+      const pos = textarea.selectionStart;
+      const before = textarea.value.slice(0, mentionState.start);
+      const after = textarea.value.slice(pos);
+      const insert = `@${name} `;
+      textarea.value = before + insert + after;
+      const newPos = (before + insert).length;
+      textarea.focus();
+      textarea.setSelectionRange(newPos, newPos);
+      qrDrafts.set(reply, textarea.value);
+      hideMentions();
+    }
+
+    function updateMentions() {
+      const pos = textarea.selectionStart;
+      const before = textarea.value.slice(0, pos);
+      const m = before.match(/(?:^|[\s\n])@([A-Za-z0-9_-]{0,31})$/);
+      if (!m) { hideMentions(); return; }
+      const query = m[1].toLowerCase();
+      const start = pos - m[1].length - 1;
+      const all = getQrCandidateAuthors();
+      const items = all.filter(name => name.toLowerCase().startsWith(query)).slice(0, 8);
+      if (!items.length) { hideMentions(); return; }
+      mentionState = { items, start, end: pos, active: 0 };
+      mentionBox.replaceChildren();
+      items.forEach((name, i) => {
+        const item = el('div', { class: `v2x-qr-m-item${i === 0 ? ' v2x-qr-m-active' : ''}`, text: name });
+        item.addEventListener('mousedown', e => { e.preventDefault(); applyMention(i); });
+        mentionBox.append(item);
+      });
+      mentionBox.hidden = false;
+      positionMentionBox();
+    }
+
+    function positionMentionBox() {
+      mentionBox.style.left = '8px';
+      mentionBox.style.top = `${textarea.offsetTop + textarea.offsetHeight + 2}px`;
+    }
+
+    function highlightMentionItem() {
+      Array.from(mentionBox.children).forEach((node, i) => {
+        node.classList.toggle('v2x-qr-m-active', i === mentionState.active);
+      });
+    }
+
+    textarea.addEventListener('input', () => {
+      qrDrafts.set(reply, textarea.value);
+      statusEl.textContent = '';
+      updateMentions();
+    });
+    textarea.addEventListener('click', updateMentions);
+    textarea.addEventListener('keydown', event => {
+      if (!mentionBox.hidden && mentionState.items.length) {
+        if (event.key === 'ArrowDown') { event.preventDefault(); mentionState.active = (mentionState.active + 1) % mentionState.items.length; highlightMentionItem(); return; }
+        if (event.key === 'ArrowUp') { event.preventDefault(); mentionState.active = (mentionState.active - 1 + mentionState.items.length) % mentionState.items.length; highlightMentionItem(); return; }
+        if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey || event.key === 'Tab') { event.preventDefault(); applyMention(mentionState.active); return; }
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); hideMentions(); return; }
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        submitQuickReply(reply, textarea, statusEl, submitBtn, cancelBtn);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeActiveQuickReply(true);
+      }
+    });
+
+    const footer = el('div', { class: 'v2x-qr-footer' }, [
+      submitBtn, cancelBtn, fallbackBtn, statusEl,
+      el('span', { class: 'v2x-qr-hint', text: 'Ctrl+Enter 发送 · Esc 收起' }),
+    ]);
+    const box = el('div', { class: 'v2x-quick-reply', dataset: { v2xQrFloor: String(meta.floor) } }, [textarea, mentionBox, footer]);
+    box._v2xAnchorReply = reply;
+    box.style.setProperty('--v2x-node-color', TREE_LEVEL_COLORS[(Number(strictTreeContainer && host.classList.contains('v2x-tree-entry') ? host.dataset.v2xDepth || 0 : 0)) % TREE_LEVEL_COLORS.length]);
+    if (insertAfter && insertAfter.parentElement === host) host.insertBefore(box, insertAfter.nextSibling);
+    else host.append(box);
+    activeQrBox = box;
+    positionMentionBox();
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    textarea.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function makeClone(reply) {
@@ -2283,6 +2596,15 @@
       scheduleHidePreview();
     });
     document.addEventListener('click', event => {
+      const qrBtn = event.target.closest('.v2x-qr-card-btn');
+      if (qrBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        const scope = qrBtn.closest('[data-v2x-floor]');
+        const floor = scope ? Number(scope.dataset.v2xFloor) : 0;
+        if (floor) openQuickReplyByFloor(floor);
+        return;
+      }
       const contextCard = event.target.closest('.v2x-context');
       if (contextCard) {
         event.preventDefault();
@@ -2323,13 +2645,36 @@
         jumpToFloorOrLoad(Number(ref.dataset.floor));
       }
     });
+    document.addEventListener('pointerover', event => {
+      const card = event.target.closest('.v2x-tree-entry[data-v2x-floor], .v2x-reply[data-v2x-floor]');
+      if (card) hoveredQrFloor = Number(card.dataset.v2xFloor) || 0;
+    }, { passive: true });
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
         hidePreview();
         if (relatedPanelState) closeRelatedPanel();
       }
+      if (event.key === 'r' || event.key === 'R') {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const t = event.target;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+        let floor = hoveredQrFloor;
+        if (!floor) {
+          const pool = strictTreeMode && strictTreeContainer
+            ? Array.from(strictTreeContainer.querySelectorAll(':scope > .v2x-tree-entry'))
+            : getReplies();
+          const minTop = getJumpTopOffset() + 10;
+          const cur = pool.find(e => e.style.display !== 'none' && e.getBoundingClientRect().bottom > minTop);
+          floor = cur ? Number(cur.dataset.v2xFloor || getMeta(cur).floor) : 0;
+        }
+        if (floor) {
+          event.preventDefault();
+          openQuickReplyByFloor(floor);
+        }
+      }
     });
     window.addEventListener('scroll', () => {
+      hoveredQrFloor = 0;
       if (preview && !preview.hidden) scheduleHidePreview();
     }, { passive: true });
 
