@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         v2exerer
 // @namespace    https://github.com/local/v2exerer
-// @version      0.7.2
+// @version      0.7.3
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       local
 // @license      MIT
@@ -1603,7 +1603,11 @@
     if (heartBtn) {
       const author = getMeta(orig).author || getMeta(reply).author;
       const isOwn = !!author && author === getCurrentUsername();
-      const thanked = !!area && (area.classList.contains('thanked') || area.textContent.includes('感谢已发送'));
+      const thanked = (!!area && (area.classList.contains('thanked') || area.textContent.includes('感谢已发送')))
+        || Array.from(document.querySelectorAll(`.v2x-reply[data-v2x-floor="${floor}"]`)).some(c => {
+          const a = getNativeThankArea(c);
+          return !!a && (a.classList.contains('thanked') || a.textContent.includes('感谢已发送'));
+        });
       if (isOwn) {
         heartBtn.disabled = true;
         heartBtn.classList.remove('v2x-thanked');
@@ -1957,6 +1961,7 @@
     const clone = reply.cloneNode(true);
     const meta = getMeta(reply);
     clone.removeAttribute('id');
+    clone.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
     clone.classList.remove('v2x-flash');
     clone.classList.add('v2x-clone');
     clone.style.display = '';
