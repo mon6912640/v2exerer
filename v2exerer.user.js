@@ -3,7 +3,7 @@
 // @namespace    https://github.com/local/v2exerer
 // @homepageURL  https://github.com/mon6912640/v2exerer
 // @homepage     https://github.com/mon6912640/v2exerer
-// @version      0.7.10
+// @version      0.7.11
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       mon6912640
 // @icon         data:image/png;base64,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
@@ -552,8 +552,18 @@
     catch (_) { return Promise.resolve(); }
   }
 
-  function getReplies(root = (replyBox || document)) {
+  function getRepliesRoot() {
+    // #topic-replies 是官方 AJAX 回复后执行 replaceChildren 的稳定外壳，永不从它外层误取已脱离文档的旧节点
+    return document.getElementById('topic-replies') || (replyBox && replyBox.isConnected ? replyBox : document);
+  }
+
+  function getReplies(root = getRepliesRoot()) {
     return Array.from(root.querySelectorAll('.cell')).filter(cell => cell.querySelector(':scope > table .reply_content, :scope .reply_content'));
+  }
+
+  function syncNativeListVisibility() {
+    const box = document.getElementById('topic-replies') || (replyBox && replyBox.isConnected ? replyBox : null);
+    if (box) box.classList.toggle('v2x-replybox-hidden', !!(strictTreeMode || conversationMode));
   }
 
   function getContent(reply) {
@@ -1453,12 +1463,13 @@
       toggle.textContent = strictTreeMode ? '楼中楼：开' : '楼中楼：关';
       toggle.classList.toggle('v2x-active', strictTreeMode);
     }
-    replyBox?.classList.toggle('v2x-replybox-hidden', strictTreeMode);
+    syncNativeListVisibility();
     if (strictTreeMode) {
-      if (!strictTreeContainer) {
+      if (!strictTreeContainer || !strictTreeContainer.isConnected) {
+        strictTreeContainer?.remove();
         strictTreeContainer = el('div', { id: 'v2exerer-strict-tree' });
         if (settingsPanel) settingsPanel.insertAdjacentElement('afterend', strictTreeContainer);
-        else replyBox.insertAdjacentElement('beforebegin', strictTreeContainer);
+        else (document.getElementById('topic-replies') || replyBox).insertAdjacentElement('beforebegin', strictTreeContainer);
       }
       strictTreeContainer.style.display = '';
       renderStrictTree();
@@ -2114,12 +2125,13 @@
     if (save) gmSet(SETTINGS_KEY, settings);
     const toggle = toolbar?.querySelector('[data-v2x-conversation]');
     if (toggle) toggle.classList.toggle('v2x-active', conversationMode);
-    replyBox?.classList.toggle('v2x-replybox-hidden', conversationMode);
+    syncNativeListVisibility();
     if (conversationMode) {
-      if (!conversationTree) {
+      if (!conversationTree || !conversationTree.isConnected) {
+        conversationTree?.remove();
         conversationTree = el('div', { class: 'v2x-conversation-tree', id: 'v2exerer-conversation' });
         if (settingsPanel) settingsPanel.insertAdjacentElement('afterend', conversationTree);
-        else replyBox.insertAdjacentElement('beforebegin', conversationTree);
+        else (document.getElementById('topic-replies') || replyBox).insertAdjacentElement('beforebegin', conversationTree);
       }
       conversationTree.style.display = '';
       renderConversation();
@@ -2297,7 +2309,8 @@
     }
     settingsPanel.append(wrap, el('div', { class: 'v2x-note', text: '“加载全部”按页顺序请求，约每页间隔 0.5 秒，可随时取消。图片点击可展开原尺寸（部分外链需 Shift 点击）。' }));
 
-    replyBox.insertAdjacentElement('beforebegin', bar);
+    const anchor = document.getElementById('topic-replies') || replyBox;
+    anchor.insertAdjacentElement('beforebegin', bar);
     bar.insertAdjacentElement('afterend', userPanel);
     userPanel.insertAdjacentElement('afterend', settingsPanel);
     toolbar = bar;
@@ -2426,7 +2439,7 @@
   }
 
   function appendFetchedReplies(fetched, markerText) {
-    const parent = replyBox || getReplies().slice(-1)[0]?.parentElement;
+    const parent = (replyBox && replyBox.isConnected ? replyBox : findReplyBox()) || getReplies().slice(-1)[0]?.parentElement;
     if (!parent || !fetched.length) return 0;
     const existingIds = new Set(getReplies().map(r => getMeta(r).id).filter(Boolean));
     const lastNode = getReplies().slice(-1)[0];
@@ -2623,6 +2636,7 @@
         if (i < pages.length - 1) await new Promise(resolve => setTimeout(resolve, 520));
       }
       status.textContent = '全部回复已合并';
+      syncKnownReplyNodes();
       if (locateAfterFloor) {
         const target = findReplyByFloor(locateAfterFloor);
         if (target) jumpToReply(target);
@@ -2894,18 +2908,89 @@
       if (preview && !preview.hidden) scheduleHidePreview();
     }, { passive: true });
 
-    const observer = new MutationObserver(mutations => {
-      let foundNewReply = false;
-      for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-          if (node.nodeType !== 1) continue;
-          if (node.matches?.('.cell') && node.querySelector('.reply_content')) foundNewReply = true;
-          else if (node.querySelector?.('.cell .reply_content')) foundNewReply = true;
-        }
-      }
-      if (foundNewReply && !loadingAll) enhanceAll();
+    // 只监听 #topic-replies 与 #Main 的直接子节点变化（不监听子树与属性），
+    // 既能捕获官方回复后 replaceChildren 整表替换，又不会被自身 enhanceAll/render 的子元素修改触发死循环。
+    const observer = new MutationObserver(() => {
+      scheduleExternalListReconcile();
     });
-    if (replyBox) observer.observe(replyBox, { childList: true, subtree: true });
+    const topicReplies = document.getElementById('topic-replies');
+    if (topicReplies) observer.observe(topicReplies, { childList: true });
+    const mainEl = document.getElementById('Main');
+    if (mainEl) observer.observe(mainEl, { childList: true });
+  }
+
+  let externalReconcileTimer = null;
+  let externalReconcileBusy = false;
+  let knownReplyNodes = null;
+  let knownTrEl = null;
+  function syncKnownReplyNodes() {
+    knownReplyNodes = new Set(getReplies());
+    knownTrEl = document.getElementById('topic-replies');
+  }
+
+  function hasRealReplyListChange() {
+    const tr = document.getElementById('topic-replies');
+    if (!tr || tr !== knownTrEl || !knownReplyNodes) return true;
+    if (!toolbar || !toolbar.isConnected) return true;
+    if (strictTreeMode && (!strictTreeContainer || !strictTreeContainer.isConnected)) return true;
+    if (conversationMode && (!conversationTree || !conversationTree.isConnected)) return true;
+    const cur = getReplies();
+    if (cur.length !== knownReplyNodes.size) return true;
+    for (const node of cur) if (!knownReplyNodes.has(node)) return true;
+    return false;
+  }
+
+  function scheduleExternalListReconcile() {
+    if (loadingAll) return;
+    clearTimeout(externalReconcileTimer);
+    externalReconcileTimer = setTimeout(() => {
+      // 购物党广告脚本等外部节点变动也会触发 childList；只有回复节点集合真的变化或工具栏丢失才重绘
+      if (!hasRealReplyListChange()) return;
+      reconcileExternalList().catch(err => console.error('[v2exerer] 列表重绘恢复失败:', err));
+    }, 120);
+  }
+
+  async function reconcileExternalList() {
+    if (externalReconcileBusy || loadingAll) return;
+    const tr = document.getElementById('topic-replies');
+    if (!tr) return;
+    syncKnownReplyNodes();
+    externalReconcileBusy = true;
+    try {
+      replyBox = findReplyBox() || replyBox;
+      // 工具栏等若因其他脚本替换外层节点而丢失，兜底补建
+      if (toolbar && !toolbar.isConnected) {
+        toolbar.remove();
+        userPanel?.remove();
+        settingsPanel?.remove();
+        toolbar = null;
+        userPanel = null;
+        settingsPanel = null;
+        strictTreeContainer = null;
+        conversationTree = null;
+        buildToolbar();
+        if (strictTreeMode) setStrictTreeMode(true, false);
+        if (conversationMode) setConversationMode(true, false);
+      }
+      if (strictTreeMode && (!strictTreeContainer || !strictTreeContainer.isConnected)) setStrictTreeMode(true, false);
+      if (conversationMode && (!conversationTree || !conversationTree.isConnected)) setConversationMode(true, false);
+      syncKnownReplyNodes();
+      const pNow = Number(new URL(location.href).searchParams.get('p')) || 1;
+      loadedPages.add(pNow);
+      enhanceAll();
+      rebuildUserPanel();
+      syncNativeListVisibility();
+      if (!strictTreeMode) applyFilters();
+      updateLoadButton();
+      if (/^#r_\d+$|^#reply\d+$/.test(location.hash)) {
+        const h = location.hash;
+        handleLocationHash();
+        // 官方 showPostedReply 会在图片 decode（最长约 1.5s）后再次尝试 scrollIntoView，稍后补正一次落点
+        setTimeout(() => { if (location.hash === h) handleLocationHash(); }, 1750);
+      }
+    } finally {
+      externalReconcileBusy = false;
+    }
   }
 
   async function init() {
@@ -2938,6 +3023,7 @@
       }
     } catch (_) {}
 
+    syncKnownReplyNodes();
     console.info('[v2exerer] 已启用，共识别', getReplies().length, '条回复');
   }
 
