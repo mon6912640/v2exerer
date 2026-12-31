@@ -3,7 +3,7 @@
 // @namespace    https://github.com/local/v2exerer
 // @homepageURL  https://github.com/mon6912640/v2exerer
 // @homepage     https://github.com/mon6912640/v2exerer
-// @version      0.7.9
+// @version      0.7.10
 // @description  V2EX 跟帖阅读增强：紧凑排版、楼中楼、折叠与筛选、引用预览、新回复位置、按需加载全部回复、提醒精确跳转
 // @author       mon6912640
 // @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAPZUlEQVR42s1baXBc1ZX+zr3v9Xu9a7FkJCMbvOBFcYxjDIEQPBCYkIHUJMUYUgwJYJakIAlUyBTEMxNDFUllmDAwRagQAiYUWzJM1bgwmfGMCZsJGIJZHEdeJHkB20JSy1J3S939lnvP/HjdWmzZqFuLdateqavV7717vnvOd5Z7D+FEYx0LAMA9pEtfEYDFt3As7PdKTKNhJav1Wz8XWWYeOf8WEJ4ndbz76LhPXM2ydOOSb2eWeFp/XWm+BFovAnQVwNMKAIA0k+gToFaQfEkY6r9af1Xz4ZAs0ADxGADg4nfEZ9x0eKXm6E/JTFwsdRq24b8fs7EzFKKUIFLMTNNCdCJmzcL1UJt1sKjg0gptVJN2M28QnLWtj9VvGZJtJAh0rPDBD864sedehGr+0eB057w6/XDDDHtfR59u6s368xyX61mzZCg6kRJNzWAABBKkLFN2V0fF3oYacaCzz5+1txO3uCLZxE7vg417PvyH11670Me6dQL33KNHAYAJ60Dzj7SaVKh/XkaSX20Ip/+9uQlvvdMur+rL+peyjIYBAlhjWg4KKAsq6yYj5uaz5qtn2ztp6ceZxF2qkHlF+If/dvf6Rf0BZsFC06DwqyHwvFALbkptlFb15StmZ75zpJ8b2zrkWkjbgJeBEFpRoCGE6aD8DGgGhniv9IEkjASgXcyZqe+bXaV3vrk3/ITyC681NiQvfq0FXOIEGk5486/v+ImROGXt8obULYd6aHnHQO1NcFJMYA0i2V8AfIXpIjsIQNQGTBkAcdQvFEAEa4aYYfc9u7hRbX7zo9on/P7uh9vW13+3JDOVGHLJjV3LfKvu/cZI7y9sG73tPTX/DCflEdjQTOT6wIXLTPezpxn+dNB2QUAqq8WmP7mhrjSLiDUaCACYPdh15qnx1IOmQP5A/4wf6Xz3Ba2P1W/BapYG8DyAK9nxOx+0Q/0dS+eGtmzapp8DjiiADYDIV8B9a2LZq1bZhWHgT4fBt39NGdfcl0ns/FgZ4dAoIBCZcHr8g37k9os+q6/p2NnXltN4CMCZWFJ0eQvXdC9kq3bX/Nojd3dleGXaTV4Gr09JQTKdA644P+Q89J1E2lMQmEbSKw1YJnhbq2de8ZN0lWUO54OjzMFIyKiRfX3uTPHCjs6an1M+tXL3+rp3BQB44NWCB/xZdebedI4ugZdhgCQAaA18YbHpASBCYG9G8RKkmQhaTO01+H7TDNa4eY5UjTWkXb84yWPdg4Sf4QFHnl8VFz1SZXI+cDUAGAAAjS9bIt/SccSYAyMRgtenSgAQjf5QDUAIYQOY6oiwoDW0EMdyAviE92kYcXkwlTkjYvrbHAcXBwCsY8EHuhfGw8bm3gGeOxYF11pDCCE6e9XOVFZ3mSSkxmTHBoKFgDx9pmw2DUS0hoYo33ek+7EgEZF/6c2qb626lm3jvI9T0U8IyVCIU5kBnhcEOScGQQTw8x2P9z/5zD/17cICacOVE4CAIoTksS+XimAYwGHX3fv+rLWnz5QrAQwAZUDAILCC63NdtSn2kBCRbrurynAMKeD5ggDNPLYH6uDN9KvvxX/wwE2xrCCI0RKN8taGCSDtKXaOo8osBcnauJgNoCAEhK4sfhAkoEEERUIYFc22iIAUUJZBLgmI8UfHpA0JO2LLJSdQQQbgfqq1lzEqAkCIwD1875Hs3Y99v3s7aqNh5McBgekTPGYkQqK3teHhqhgWKo0CiZFAiBF/TiIAABhC0M+ujd+69opYBwwY4zIBzQRAhwyy42E9GxC+FFPjXYyxxt3H6CugahNiWW0CKyZQJRlAfiJVfEIAGIWXS3qY0wBDaxJCVDxpXbxfa5AQlak40SQBwAxkc0HIzEezYJEOIMZnlkW3WvZjuDgNXwF5h6mSaYhPEz5kABvfdiwAZMog/gYEdDFMPilX8d3FRdcb33Gsjl6QaRwvF6gQAM1Bvv3WbmWsezodA6Bl4Q3D//PyKpF7wxACLISCEJjaK9AWFgJ48Z1C+Ke/HYhGrMoKVcZYVc0ywAB4R2tX6DPqA+OnTx2Kv3JQcdzsBYSE4wCON2XcBUFAX46p7bCWIQMIW4AVorJBMMaSciaj4MvPtpwfrkeic58OP/VNgdYOKd/Z46M2rJDOMZpmSiyabWAqR90MYOm84HP7YYW2gz6iNpXlQk44YwLga6A6Cty5Pht/bRfJby1ngDUsk5GIAKwZV19s445vxBCPTF2loJT8lQogBYfx6405PPE/OUQtGr06VC4ADEAKoC8H6u3XsiY2kmRyBcbn5hq48+9jEAJID/BJKZYwgvrA7VdGsfOAj61/cRG1xwaCGKu9WWbJAwx9V3CBFQtNRGxC3gnAEgIgYgZYgSbxCp7PIshJ4BUrlZ9vDsFTY48Lxmy0o7kXKmrI8ECEGbAsQVELkifZBPIukC/wiKKNKHOrxqichTXkUXuOzMyhEFFfRnX+cZ//KlFpp6LSPOl4CqrJV/AWzzbOra81Tis4miuNBcsGgFlAg5DzIsg4UTAyw7WEbYto70Hev3pt33NzThVhz1MMqlwZTANCHpUVGoJk+36VffHBmmRTA04rONCVluaM8oQn2EYeghjNdS1YdVo1DFoy6HaEIJHJMhaebpzzyaaZG3x/fBVkEkA+p33N8EA86N8o2NaikCnsTD+DiGSl6ZNRTkXJNgtoSS1G+6HluOPSu3DzsgR+cailGJYytGYOhyV1plTb+zu937EBU1SU2Qkwg4kgPt9sXJ+IizrHOTZX8H2eunqAZgFbFtDS3YzbNj2MpY3b0JFKomlxBIICgASBDQlyPBx5ZlP+T4mksJnKrxWyVkRCslIKZy6IfT3OmKGU1kqNJAUioiktiGgWSFgZ7OhqxnsdK5EZ8HHrAjVIP0Qk+gcYjXXy7PV3V29QqvI0lRkwislNPl9U85NVDzhGE4wCYlYOQgNEsWPycsfRTMGA1pWpKRHBdRnMzBOx0hPqBjULKC2ghgnHQ9VdaHDg/8ZhoqWzPmMVnofFKjwVcQAzYBrA9nYfnh9smfkasEnANoCMB/iYotCYgwDIkMAHbR5kGcxrVF7HBCI2YXu7h0c2DGDNV8OICYFtzsd4vWcfbm48G3WGDb84uYAoJy8XYA08/X95vP6Bi1iYoPUkA1B6MwHYst3F91dH0NsNPLXrAN6qfQf9GxYgnk+CpYLnEwYchiEmXvAS77R+rLC1xUUiQiCiMVeGjPGdzgqSkNUXhrFrv48f3O+iZwmj8SsRbHjVgd9TgMMeZiYlrrkgjNm1EponJy0+b7aJb5xj4bk3Cmg56I85JR4XAL4CquOED9s8PPCfWQz0hFC7AvC0RjJGcHKEOdUGnry1CgubJHyvGBnSxJ+V0TpIzC5fYeP6h9P48ICHSOjTQRi3BmgGNv6xANsGIsNsjwFkcoybLrWxcJZER4physBLME/4VjIJIvIUUJ8k3PClMG79tTekHpPGAUVvELUJLHgk8RTzs1k1Aq4XMDQRYBoCVmjitreIANcFXI9hGoDjAfVJAcscGw9MSBFP8yhIEwPEUMMSVSkBx9X5VJo/mQhDIAKYWYctmhG1RcL1gqCpHJ6Z+ComB/6OXRPsmoNSamaViAn5hw+8TX/9ta6HcKaZQIFVeTmSEggZg8CFQlq6O73sI/9ad9maS8K3Oa7mcjeJjIkWnkwfEAzj1G4YugDwrGIBhWSmn7FsjvE37W81nFWBBpDW7HkKOSqdh2EQM/kxGw1BZaj8kNmYUDY2fXgH6hE6M4LYN19CYcdMoHBVwEXMbEii/jx3ZQb0eyCYPMbYiADSDLc6JhbMb5LNjju0zITA7h3npAMQrL7X3oiBDefBnJFFviMMnM8oUoQOh0nuOKDfPveGzvvnnxlO5JyxmUBIktzf5mcfvytxycya8LpcXg9uThbJloiCUuzJA6AEguXB29cAvXcWvLwCvsiDJpDOMBbNMv+u8/eNl5UTGTOYiMFCUNhxmMRgrXH8VGpYfrUGd3PgSZWeEBBCHkgCxAxCeISkmhl2SIQrebRSQ1niWCLE43purYMDnx6z8WYTBk7/iNKuo2tDBqXgivGfhmUCdHBc2fWLZ/iGUYXnVRoQn9jKuUgqSgG+ZpgYtk1GYJBEyORUwRPVrFW+KlHXJ3APaWK0ZvN6SVWc9k70bs3LOxwoHYCgilvagiodJ15tQwKRMPDSnx2MfmpUIGHLtv68XgTm/VsfoLwoVl83F7S1tLFK7oeX9oc6D8YRHGkgFia8vMPF/S8MIGwRYjZBECY8ISo9z/EYD72Yw9OvFxAPE44yaAE/i6Y6uWvAkSsh6A+DJBgS4j+UiP+4s6/n1HiYX8l6iUvgpwePy44nU/MV4CkgEgOe+N8CntmSx4QXuDhYsvQA4+ARhYhFx1g9zLiIyP6t/QWZ0GZ1LOQdeTaY4zoWuIf0vOu6toaj1ikXLBY/2rwdz0I7Cjy+zjDmoJT96LeT+P17Dp58NQ/LLKrmJFRHpCCETIxWDPFhxI0vLnKuf7eNfziQ92X7+tolWAcy0BKYUCgkbnMpsXXPwZ7ls2tw/0eZ2jtQ6PZAZI5HNRM24ce/y2L3IYXqWDFMnqQj94xRhC82TJwS6Xm0sxdNjqxtNtH1ZYB4dQuLES0zC27ofFBG6287t6lnza4OeXGqUHU1Ct26qGOiUhCUBuyjdpcnv07IGgSGVSerQn0vrJyrf/vynqpn/VzPk23r668bapkZ1jS1asmrdPjwss3SjPzVF+bnrtufEks/Spl3gCTgZwBADW4TlUEEhPIPL1VIOqW3SBhxAISGKueXn5nlb3l5V/g3yvO21/alL9iKJndk01Rp44+AhWt2xbTRsFFayVWnJTP3zq7H7nfb6Npszr8IRjyot5aZxE3ZIBkg7vcjGjZe/9xc/URXWs1qS1Xfq5zsu9R/+Ct7nluUGt47OHIli/9YcfO7ZlbP+zeyq74b4kzbglP0L2uSVupgSi3ozfpnuJ6uZ55erbNEQoVMpJIRs/XUGbQnm1eJ3Yf4Zkckm1Wh9zfJjr23bnvxrFyJ9I8fMTJTqanwjBu7L9Kw/kVY8bOk31uIWPrteFjstE0+QgJ6gs8tjy/oIEF5V9X057FwwBHnaLM6qgrpHcTqztbHa/97sJl6mPAnCJlLjZTBCYjFN6fP8ZS6UjN9CaznESEGouml/sxgYICI9hGJl4UQz+95NPHGkODgMTZP46gO8pFd16vWsd3T25/0lJBAbppIH4Fk1gkrmt76AOWP1wU/2vh/hWes1B2SOcwAAAAASUVORK5CYII=
@@ -260,10 +260,11 @@
       font-size: 12px;
       opacity: .72;
     }
-    .v2x-flash { animation: v2x-flash 1.9s ease; }
+    .v2x-flash { animation: v2x-flash 2.2s ease-out; }
     @keyframes v2x-flash {
-      0%, 25% { box-shadow: inset 3px 0 0 #7bb7ec; background-color: rgba(107, 164, 217, .24); }
-      100% { box-shadow: none; background-color: transparent; }
+      0%, 35% { box-shadow: 0 0 0 2px rgba(79, 195, 247, .95), 0 0 20px rgba(79, 195, 247, .6); }
+      65% { box-shadow: 0 0 0 2px rgba(79, 195, 247, .7), 0 0 14px rgba(79, 195, 247, .35); }
+      100% { box-shadow: 0 0 0 2px rgba(79, 195, 247, 0), 0 0 14px rgba(79, 195, 247, 0); }
     }
     #v2x-preview {
       position: fixed;
@@ -1852,9 +1853,7 @@
           const visual = (strictTreeMode && strictTreeContainer && strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${f}"]`)) || target;
           if (visual) {
             scrollToEntryBelowToolbar(visual, 'auto');
-            visual.classList.remove('v2x-flash');
-            void visual.offsetWidth;
-            visual.classList.add('v2x-flash');
+            flashTargetCard(visual);
           }
         }, 900);
       } else {
@@ -2347,9 +2346,7 @@
         if (back) back.disabled = false;
       }
       scrollToEntryBelowToolbar(visual, behavior);
-      visual.classList.remove('v2x-flash');
-      void visual.offsetWidth;
-      visual.classList.add('v2x-flash');
+      flashTargetCard(visual);
       return;
     }
     if (reply.style.display === 'none') {
@@ -2375,9 +2372,18 @@
       if (back) back.disabled = false;
     }
     scrollToEntryBelowToolbar(visual, behavior);
-    visual.classList.remove('v2x-flash');
-    void visual.offsetWidth;
-    visual.classList.add('v2x-flash');
+    flashTargetCard(visual);
+  }
+
+  function flashTargetCard(visual) {
+    if (!visual) return;
+    const card = visual.classList?.contains('cell')
+      ? visual
+      : (visual.querySelector?.(':scope > .v2x-tree-card-wrap .cell') || visual.querySelector?.('.v2x-reply.cell') || visual.querySelector?.('.cell') || visual);
+    document.querySelectorAll('.v2x-flash').forEach(node => { if (node !== card) node.classList.remove('v2x-flash'); });
+    card.classList.remove('v2x-flash');
+    void card.offsetWidth;
+    card.classList.add('v2x-flash');
   }
 
   async function ensureFloorLoaded(floor) {
@@ -2514,9 +2520,7 @@
         const visual = (strictTreeMode && strictTreeContainer && strictTreeContainer.querySelector(`.v2x-tree-entry[data-v2x-floor="${targetFloor}"]`)) || target;
         if (visual && Math.abs(visual.getBoundingClientRect().top - getJumpTopOffset()) > 24) {
           scrollToEntryBelowToolbar(visual, 'auto');
-          visual.classList.remove('v2x-flash');
-          void visual.offsetWidth;
-          visual.classList.add('v2x-flash');
+          flashTargetCard(visual);
         }
       }, 1000);
     }, 250);
